@@ -82,7 +82,7 @@ object TraceParser {
         return groups.map { g ->
             if (g.length > 4) return null
             val value = g.toIntOrNull(16) ?: return null
-            "%04x".format(value)
+            value.toString(16)
         }
     }
 }
