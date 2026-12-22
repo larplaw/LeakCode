@@ -33,7 +33,7 @@ attribution in the About text.
 | Gate proof | Trace again through the real forward-proxy gate (`127.0.0.1:18131`), 3 tries | Same measurement after the hop, before the identity is considered landed | `traceWith(rotator.client)` — the routed OkHttp client every provider call uses, 3 tries |
 | Commit | Refuse direct exit, burned exit, previous exit; restore snapshot on failure | Pool spare swapped in only when fresh; `WallPause` after two wall hops | `commit` → `Route(PROXY, …)`; evicts pooled connections; restores previous route on failure |
 | Budget | `attempts` (default 15, clamp 1–60), `rotate` mutex (`begin_rotate`) | `FREE_WALL_HOPS_MAX = 2`, then pause (`WallPause`); register 429 → 6 min cooldown, register gap 2.5 s; Tor cooldown 75 s | `RecoveryConfig.maxRotationsPerTurn` (2), `rotateMutex` |
-| Fallback | Next mode in AUTO; then hold | Tor lane, fallback repair, then hold | `onRotateFailed` → hold / failover, as before |
+| Fallback | Next mode in AUTO; then hold | Tor lane, fallback repair, then hold | `onRotateFailed` → hold / failover; failed rotation restores direct; a dead proxy route restores direct and retries the same provider once |
 
 ### Why these behaviours exist
 
@@ -57,6 +57,12 @@ attribution in the About text.
   the direct trace drops both.
 - **Bounded hops.** `2` fresh exits per turn, then fall back. Looping burns
   registrations/proxies and looks like abuse.
+- **Never stay pinned to a dead route.** Rotation validates a candidate through
+  the routed client before committing, and restores the previous/direct route on
+  failure. Separately, if a committed PROXY route later fails with `Wall.Down`
+  (transport failure/5xx), `TurnRunner` calls `rotator.restoreDirect()`, emits
+  `RouteRestored`, and retries the same provider; direct failures still follow
+  normal failover/strike rules so direct mode can never loop.
 
 ### What is not ported yet
 
@@ -94,7 +100,10 @@ RecoveryEngine.onFailure(Clock)
     turns.rotations < maxRotationsPerTurn → Decision.Rotate(providerId, wall)
 TurnRunner (Decision.Rotate)
     Rotator.rotate()  ── ok ──► turn.rotated(); emit Rotated; retry same provider
-                      └ fail ─► engine.onRotateFailed → Hold / Failover
+                      └ fail ─► (rotator restores direct) engine.onRotateFailed → Hold / Failover
+TurnRunner send/proof failure
+    Wall.Down while route == PROXY ──► rotator.restoreDirect(); emit RouteRestored; retry same provider once
+    Wall.Down while route == DIRECT ──► normal strike + failover/failure rules
 ```
 
 `RotatingProxySelector` replaces opencode-infinite's loopback gate: OkHttp calls
@@ -107,19 +116,25 @@ Invariants preserved:
 - **R1/R2** unchanged: `wakeAt` is still recorded at classification time, before
   the rotation decision returns.
 - **R3** unchanged: a human send clears the hold and goes out immediately.
-- **R9** (new): a Clock wall asks for rotation first, at most
-  `maxRotationsPerTurn` per turn; 0 in `RecoveryConfig` means "rotation disabled",
-  which is the default so engine tests and callers without a rotator behave as
-  before.
+- **R9** (rotation budget): a Clock wall asks for rotation first, at most
+  `maxRotationsPerTurn` per turn (2 in the app, matching ZappCode's
+  `FREE_WALL_HOPS_MAX`); 0 in `RecoveryConfig` means "rotation disabled", which
+  is the default so engine tests and callers without a rotator behave as before.
+  When rotation fails, the runner restores direct and asks `onRotateFailed` for
+  the hold/failover fallback. Dead-proxy recovery after a `Down` does not spend a
+  rotation: it restores direct and retries the same provider only when the
+  current route is PROXY.
 
 ---
 
 ## 3. Usage
 
 Rotation is on by default in `ChatViewModel` (`rotation_enabled` pref) and
-can be toggled in the Provider dialog. The top-bar **Rotate** button calls
-`ProxyRotator.rotate()` directly and reports the new exit or the failure reason
-in the status card. The resolved exit and proxy host are never written to logs.
+can be toggled in Settings → Primary provider settings (also reachable from the
+Chat model/provider dialog; turning it off restores the direct route). The
+top-bar **Rotate** action calls `ProxyRotator.rotate()` directly and reports the
+new exit or the failure reason in the status card. The resolved exit and proxy
+host are never written to logs.
 
 Tests (JVM, no device):
 
@@ -132,4 +147,8 @@ Tests (JVM, no device):
 `RotatorCoreTest` covers trace parsing, `/64` and `/48` derivation (including
 compressed IPv6), proxy line normalisation, dedupe/cap, and burn expiry/cap.
 `RotatorRecoveryTest` covers the decision boundary and budget.
-`RotatorTurnRunnerTest` covers Rotate → retry and Rotate-failure → Hold.
+`RotatorTurnRunnerTest` covers Rotate → same-provider retry, failed rotation →
+direct + hold/failover, dead-proxy `Down` → direct restore + same-provider retry,
+and direct `Down` not retrying the same provider.
+`OpenAiCompatAdapterTest` covers keyless Free requests (no `Authorization`
+header), proof walls, and prompt cancellation of a slow SSE stream.

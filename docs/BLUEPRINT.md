@@ -2,9 +2,11 @@
 
 **App by @smugglingbitcoins (Discord) · @larplaw (GitHub)**
 
-Android client for a coding agent, built around a **provider-failover recovery engine**.
-No IP rotation, no leaked keys, no shared credentials: every request goes out on a key
-the user owns, to a provider that allows it.
+Android client for a coding agent, built around a **provider-failover recovery engine**
+with a black-glass red/white UI. No leaked keys, no shared credentials: use the
+built-in keyless **Free** models or bring your own key to any OpenAI-compatible
+provider. Exit rotation uses public HTTP proxy lists; **WARP/WireGuard and Tor
+lanes are not ported yet** (`docs/ROTATOR.md`).
 
 ---
 
@@ -13,16 +15,24 @@ the user owns, to a provider that allows it.
 | | |
 |---|---|
 | Platform | Android 8.0+ (API 26), Kotlin + Jetpack Compose |
-| Two run modes | **Hosted** (phone talks to a remote agent server) and **Local** (bundled engine in Termux, ZappCode-style) |
+| Current transport | Direct provider calls over HTTPS/SSE (OpenAI-compatible); hosted server / local Termux modes are future design |
 | Core differentiator | A recovery engine that classifies every failure and reacts correctly instead of showing a red error |
-| Accounts | User-supplied provider keys only, one account per provider |
-| Telemetry | None. Keys never leave the device. |
+| Providers | Built-in keyless Free catalog (OpenCode inference endpoint) plus user-added BYOK/custom OpenAI-compatible profiles in failover order |
+| Telemetry | None. Session transcripts stay in the app's local JSON archive; provider profiles/keys stay in encrypted prefs. |
+
+Current implementation snapshot: streaming chat with Stop/cancel, searchable
+model sheet (Free catalog + favorites + BYOK presets + custom id), multi-provider
+profiles/failover, two-stage proof, compaction, hold/resume within the process,
+public-proxy-list exit rotation with dead-route recovery, and up to 50 persisted
+chat sessions. Not implemented yet: tool calls, Room persistence, export/import,
+process-death turn resume, WARP/Tor lanes, hosted/local engine split.
 
 ### Explicit non-goals
 
 Written into the README so nobody expects otherwise:
 
-- No bundled or harvested API keys.
+- No bundled or harvested API keys. The built-in Free endpoint is OpenCode's
+  public keyless inference endpoint; BYOK keys are supplied by the user.
 - No multi-account rotation on a single provider.
 - No MITM of TLS, no gate proxy.
 
@@ -30,6 +40,8 @@ Exit rotation **is** in scope as of the rotator milestone: on a Clock wall the
 engine asks `core/rotator` for a fresh exit, burns the metered one, and retries
 the same provider (see `docs/ROTATOR.md`). `RecoveryEngine` still has no network
 or routing code — it only returns `Decision.Rotate`; the runner owns the call.
+A committed proxy route that fails with `Wall.Down` restores direct and retries
+the same provider once.
 
 ---
 
@@ -42,7 +54,7 @@ or routing code — it only returns `Decision.Rotate`; the runner owns the call.
 | Cheap supply generation decoupled from expensive proof | ZappCode (design) | n/a | Probe pool refreshes while idle; turns only consume proven entries |
 | Wall taxonomy: clock vs size vs identity | both | MIT / design | clock / size / down / auth |
 | `wakeAt` written at classification time | ZappCode (design) | n/a | Invariant R2 below |
-| Steer vs Queue while a turn is running | both | MIT / design | Kept verbatim, it's good UX |
+| Steer vs Queue while a turn is running | both | MIT / design | Future UX target; current chat is single-flight with Stop |
 | Compaction at the engine's own ceiling | both | MIT / design | 85% of the provider's stated window |
 | Device-code sign-in UX | ZappCode (design) | n/a | For optional cloud sync of *settings only* |
 
@@ -63,13 +75,11 @@ About screen must carry: MIT attribution to jeko / Richard-NDC / S1lent for
 │  │        └── ProviderRegistry ── health pool ── circuit breaker │          │
 │  └──────────────────────────────────────────────────────────────┘          │
 │           │                              │                                 │
-│   Room (sessions, messages, usage)   Keystore (API keys)                   │
+│   JSON ConversationStore (sessions)   EncryptedSharedPreferences (profiles)  │
 └───────────┼────────────────────────────────────────────────────────────────┘
             │
-   ┌────────┴─────────┐
-   │  Hosted mode     │  HTTPS / SSE to a remote agent server
-   │  Local mode      │  loopback to bundled engine running in Termux
-   └──────────────────┘
+   Direct HTTPS/SSE to configured provider endpoints (Free or BYOK)
+   [future] Hosted remote server / local Termux engine
 ```
 
 **Hard boundary:** `RecoveryEngine` may only *choose a provider, wait, compact, or
@@ -80,28 +90,37 @@ interface, not by discipline — see §6.
 
 ## 4. Module layout
 
+Current app (single Gradle module):
 ```
-leakcode/
-  app/                      Compose UI, navigation, DI
-  core/model/               Session, Message, ToolCall, Diff, Wall, Turn
-  core/agent/               TurnRunner, ToolHost, prompt assembly
-  core/recovery/            RecoveryEngine, Classifier, HealthPool, Breaker
-  core/compact/             Compactor, token accounting
-  core/provider/            ProviderAdapter interface + adapters
-    adapter-openai-compat/  OpenRouter, Groq, Together, DeepSeek, Cerebras
-    adapter-gemini/
-    adapter-anthropic/
-    adapter-local/          Ollama / llama.cpp over loopback
-  core/store/               Room entities + DAO, Keystore wrapper
-  core/termux/              Local-mode bootstrap (bundled Termux, PTY)
-  feature/chat/             streaming transcript, tool cards, diff rows
-  feature/settings/
+app/src/main/java/dev/leakcode/
+  MainActivity.kt, ui/WelcomeScreen.kt
+  ui/chat/                  ChatScreen, ChatViewModel, ProviderDialog, MessageContent
+  ui/search/SearchScreen.kt cross-session search
+  ui/settings/              SettingsScreen (effects + provider/failover list + About)
+  ui/theme/, ui/effects/    black-glass theme, icons, glass fields, seasonal effects
+  core/agent/               TurnRunner (recovery loop, proof, compaction, failover, rotate, cancel)
+  core/recovery/            RecoveryEngine, Classifier, HealthPool, Breaker, Decision/Wall/TurnState
+  core/compact/             TokenEstimator, HistoryCompactor
+  core/provider/            ProviderAdapter, OpenAiCompatAdapter, FreeModels, ProviderProfiles
+  core/rotator/             Rotator, ProxyRotator, BurnedSet, TraceParser, ProxyFeed
+  core/session/             ConversationStore (JSON session archive)
   docs/BLUEPRINT.md         this file
 ```
+Future design modules (hosted server, local Termux engine, Room store, extra
+provider protocols, tool host) are not present yet.
 
 ---
 
 ## 5. Data model
+
+**Current implementation:** sessions/messages are serialized as JSON DTOs
+(`SessionArchive`/`StoredSession`/`StoredItem`) by `ConversationStore` into
+`files/conversations.json` (newest 50 kept, temp-file + rename writes), and
+provider profiles (`ProviderProfile`: id, name, baseUrl, modelId, apiKey,
+failover order) live in `EncryptedSharedPreferences` under `providers_json`.
+There is no Room database or export/import yet.
+
+Future Room target:
 
 ```kotlin
 @Entity data class Provider(
@@ -135,8 +154,9 @@ leakcode/
 )
 ```
 
-Keys live **only** in `EncryptedSharedPreferences` / Keystore. Room never sees a key.
-Export redacts `keyAlias` and never includes `UsageEvent` bodies.
+Keys live **only** in `EncryptedSharedPreferences` / Keystore (today the whole
+provider profile list is encoded there). The JSON session archive never sees a
+key; export is not implemented yet.
 
 ---
 
@@ -217,16 +237,24 @@ These are the ones that cost the reference projects multiple releases to learn.
 - **R5 — one compaction per turn** (`compactions <= 1`). A second attempt means the
   ceiling was misconfigured; fail loudly instead of looping.
 - **R6 — failovers are bounded** by `providers.size - 1`.
-- **R7 — probe is cheap, spending is expensive.** Health probing happens only when no
-  turn is streaming and fewer than `N` providers are proven.
+- **R7 — proof is a real 1-token completion, never mid-stream.** The runner calls
+  `adapter.prove(...)` on an unproven provider before sending the turn; the
+  OpenAiCompat adapter sends `POST /chat/completions` with `max_tokens=1` and
+  classifies failures as a Wall. Keyless Free gateways therefore do not need
+  `GET /models`. A failed proof follows the normal rotation/failover/block
+  path with a single strike.
 - **R8 — proof is stored with its subject.** A proven provider is cached against
-  `(providerId, modelId, keyAlias)`; changing any of the three invalidates the proof.
+  `(providerId, modelId, keyAlias)`. `keyAlias` is a stamp of the profile id,
+  endpoint, and key hash, so editing endpoint/key/model invalidates the proof.
 - **R9 — rotate before waiting, but bound it.** A Clock wall returns
   `Decision.Rotate` while `rotations < maxRotationsPerTurn` (2 in the app,
   matching ZappCode's `FREE_WALL_HOPS_MAX`). The metered exit is burned by IP,
   `/64` bucket and `/48` family (IPv4: `/24`, `/16`), the new exit is proven
-  through the routed client before the retry, and a failed rotation falls back
-  to `onRotateFailed` (hold / failover). `maxRotationsPerTurn = 0` disables it.
+  through the routed client before the retry, and a failed rotation restores
+  direct then falls back to `onRotateFailed` (hold / failover).
+  `maxRotationsPerTurn = 0` disables rotation. A dead PROXY route that yields
+  `Wall.Down` restores direct and retries the same provider once; direct Down
+  is never retried on the same provider.
 
 ### 6.5 Turn sequence
 
@@ -287,87 +315,113 @@ success → strikes = 0, state = PROVEN
 A provider in `COOLING` is never chosen. This is what stops "provider down for an hour"
 from turning into a retry storm that looks like abuse.
 
-### 6.8 Compaction
+### 6.8 Compaction (current implementation)
 
-- Budget = `contextWindow * 0.85`, computed from the adapter's declared window.
-- Token estimate = provider tokenizer if available, else `chars / 3.6` with a 10% pad.
-- Strategy: keep the system prompt, keep the last `K` turns verbatim, replace the middle
-  with a rolling summary (`summarizePrior(transcript)`), keep all tool *results* that are
-  referenced by a later turn.
-- Trigger points: before send when over budget (S1), and on `Size` wall (bounded by R5).
-- Never summarise a pending user prompt — the prompt is always sent verbatim.
+- Budget = `contextWindow * 0.85`, computed from the profile's declared window by
+  `OpenAiCompatAdapter.contextWindowFor` (Free catalog, preset catalog, or 128k
+  conservative fallback for custom ids/models).
+- Token estimate = `chars / 3.6` with a 10% pad (`TokenEstimator`).
+- Strategy: deterministic sliding-window trimming (`HistoryCompactor`). It drops
+  the oldest messages and returns the newest contiguous suffix that fits ~60% of
+  the window, so the retry does not immediately cross 85% again. If no multi-message
+  suffix fits, it keeps the newest message only when that strictly reduces the
+  estimate; an oversized single message cannot compact and fails honestly with
+  `Wall.Size`.
+- Trigger points: before send when the ratio reaches 85% (S1), and on a `Size`
+  wall, bounded by R5 (one compaction per turn).
+- The runner retries with the reduced history and `ChatViewModel` trims the same
+  older rows from the visible transcript, so UI, next turn, and retry agree.
+- On failover, the context ratio is recomputed against the target provider's
+  window; if that requires compaction before sending, the failover target stays
+  pinned through the compaction retry.
+- LLM-generated summaries and tool-result retention are not implemented yet.
 
-### 6.9 Steer vs Queue
+### 6.9 Steer vs Queue (future; current chat is single-flight)
 
-- Default **Steer**: a message typed during a running turn is appended to the live turn.
-- **Queue** (setting): appended after the turn completes.
+- Default **Steer** (planned): a message typed during a running turn is appended to the live turn.
+- **Queue** (planned setting): appended after the turn completes.
 - Turns started *by the engine* (resume after hold, post-compaction retry, relaunch)
   are always marked live, so a typed message steers instead of cancelling.
+- Current behavior: while a turn is busy the send control becomes **Stop** and
+  `send` ignores new prompts; there is no steer/queue setting yet.
 
 ---
 
 ## 7. Provider adapters
 
+Current interface (`core/provider/ProviderAdapter.kt`):
+
 ```kotlin
 interface ProviderAdapter {
   val id: String
-  val contextWindow: Int
-  suspend fun probe(): Boolean                                  // cheap
-  suspend fun verify(): Boolean                                 // 1-token completion
-  fun classify(status: Int, headers: Headers, body: String?): Wall
-  fun send(prompt: String, session: SessionSnapshot):
-      Flow<ProviderEvent>        // Delta, ToolCall, ToolResult, Usage, Done
-  fun countTokens(messages: List<Message>): Int
+  val defaultBaseUrl: String
+  val curatedModels: List<ModelInfo>
+  suspend fun probe(config: ProviderConfig, apiKey: String): Boolean     // cheap
+  suspend fun verify(config: ProviderConfig, apiKey: String): Boolean    // 1-token
+  suspend fun prove(config: ProviderConfig, apiKey: String): Wall?       // null = proven
+  fun classify(status: Int, headers: Map<String, String>, body: String?): Wall
+  fun send(config: ProviderConfig, apiKey: String, messages: List<ChatMessage>):
+      Flow<ProviderEvent>        // Delta, Thinking, Done, Failed
 }
 ```
 
-Ship order: OpenAI-compatible first (one adapter covers OpenRouter, Groq, Together,
-DeepSeek, Cerebras), then Gemini, then Anthropic, then local (Ollama/llama.cpp).
+`OpenAiCompatAdapter` covers the built-in keyless Free endpoint plus OpenRouter,
+Groq, DeepSeek, Cerebras, Together presets and any custom OpenAI-compatible base
+URL. `send` is a cancellable `channelFlow` around an OkHttp `Call` (Stop cancels
+the call and SSE read). `Authorization` is omitted for the Free endpoint (even if
+a stored key exists) and for blank-key local/custom endpoints. Gemini, Anthropic,
+and dedicated local adapters are future work.
 
-Each adapter owns its `classify` override — provider 429 bodies are all different, and
-this is where most "it doesn't recover" bugs live.
+Each adapter owns its `classify` override (via the shared `Classifier`) — provider
+429 bodies are all different, and this is where most "it doesn't recover" bugs live.
 
 ---
 
-## 8. UI surfaces
+## 8. UI surfaces (current)
 
 | Surface | Contents |
 |---|---|
-| **Chat** | streaming transcript, *Thinking* block, *Working* indicator, tool cards, diff rows, permission cards, hold card with countdown |
-| **Hold card** | "Free window on Groq — 12:40 left. Next: Cerebras." + *Use another provider now* |
-| **Sessions** | list, resume, export/import JSON to `Download/LeakCode/` |
-| **Providers** | add key, probe, reorder priority, per-provider window and model, breaker state |
-| **Settings** | steer/queue, compaction ratio, breaker thresholds, theme |
-| **About** | credits, MIT attribution, licence, "no telemetry" statement |
+| **Chat** | streaming transcript with thinking/rendering, status/hold line, latency/online chips, Stop button while busy, rotate action, model sheet |
+| **Model sheet** | searchable Free catalog (56 keyless models), favorites, BYOK preset groups, custom model id; picks promote matching provider profiles or demote the previous primary to failover |
+| **Sessions drawer** | saved session list with title/time/current marker, New chat, select, per-session Delete, Clear current chat |
+| **Search** | full-screen live search across the active transcript and every saved session; tapping a hit opens that session |
+| **Settings** | holiday/effects performance switches; Models & provider card with primary-provider dialog, ordered failover list (Add/Edit/Up/Down/Make primary/Remove) and rotation toggle in the primary dialog; About with attribution |
+| **About/Credits** | app authors, MIT attribution (`opencode-infinite`: jeko, Richard-NDC, S1lent), "UX inspired by ZappCode (@urzappy)", keyless Free note |
 
-The hold card is the entire perceived magic. It must always say three things: which
-provider, how long, and what happens next.
+The status line is the main recovery feedback: it names the provider and countdown
+while held, reports failover/rotation/compact events, and surfaces honest walls on
+failure. Steer/queue, tool cards, diff rows, and permission cards are future work.
 
 ---
 
 ## 9. Security
 
-- Keys in Android Keystore via `EncryptedSharedPreferences`; never in Room, never in logs.
-- Logcat redaction filter on all `Authorization` headers.
-- No `INTERNET` traffic except to provider base URLs and (optional) the user's own server.
-- Export strips keys and auth state by default; importing requires re-entry.
-- No debug build of release APK; release signed with a private key.
-- Optional app lock (biometric) over the Providers screen.
+- Provider profiles (including API keys) live in Android Keystore-backed
+  `EncryptedSharedPreferences` (`providers_json`); legacy single-provider keys are
+  removed after migration. Keys never enter the session JSON file or logs.
+- The built-in Free endpoint never receives an `Authorization` header, even if a
+  key was left in prefs; blank-key BYOK/local endpoints also omit auth.
+- Session transcripts are stored unencrypted in app-private `files/conversations.json`
+  (no export/import yet). Export, app lock, and a logcat redaction filter are not
+  implemented yet.
+- No `INTERNET` traffic except to provider base URLs and the public HTTP proxy lists
+  used by the exit rotator.
+- Release builds enable minification/shrinking; debug CI uploads an unsigned debug APK.
 
 ---
 
 ## 10. Milestones
 
-| M | Deliverable | Done when |
-|---|---|---|
-| M0 | Skeleton + branding | App installs, icon/splash/banner in place, About shows credits |
-| M1 | Single provider, streaming chat | A turn streams end-to-end with tool cards |
-| M2 | Classifier + hold/resume | Forced 429 with `Retry-After` holds and auto-resumes, survives process death |
-| M3 | Failover + health pool + breaker | Kill provider A mid-turn; turn completes on B; A cools down |
-| M4 | Compaction | 200-turn session crosses 85% and keeps going without a `Size` failure |
-| M5 | Sessions, export/import, steer/queue | Round-trip a 50 MB export |
-| M6 | Local mode (bundled Termux) | First-run bootstrap installs and starts the engine |
-| M7 | Polish: update check, notifications, app lock | Ship |
+| M | Deliverable | Done when | Current state |
+|---|---|---|---|
+| M0 | Skeleton + branding | App installs, icon/splash/banner in place, About shows credits | Done (adaptive icon/banner/splash; black-glass theme) |
+| M1 | Single provider, streaming chat | A turn streams end-to-end | Done streaming + Stop; no tool cards/tool execution yet |
+| M2 | Classifier + hold/resume | 429 with `Retry-After` holds and auto-resumes, survives process death | Hold/resume within the process done; TurnState is in-memory, process-death resume (Room) not yet |
+| M3 | Failover + health pool + breaker | Kill provider A mid-turn; turn completes on B; A cools down | Engine/runner + multi-provider Settings/failover order done; verified by JVM tests |
+| M4 | Compaction | Session crosses 85% and keeps going without `Size` failure | Done via sliding-window `HistoryCompactor`; no LLM summary yet |
+| M5 | Sessions, export/import, steer/queue | Round-trip export; steer/queue | Partial: 50-session local JSON archive, cross-session search, new/delete/clear; no export/import or steer/queue |
+| M6 | Local mode (bundled Termux) | First-run bootstrap installs and starts engine | Not started |
+| M7 | Polish: update check, notifications, app lock | Ship | Partial: theme/effects performance mode, drawer, provider CRUD; update/notifications/app lock not done |
 
 ---
 
@@ -391,28 +445,33 @@ Palette: `#E8112D` (brand red), `#FFFFFF`, `#000000`.
 
 ## 12. Decisions (resolved 2026-12-21)
 
-1. **Default mode — Hosted first, Local opt-in.**
-   Hosted is the out-of-the-box path: no ~500 MB bundle, no Termux bootstrap, no
-   cold-start failures, and M2 (process-death recovery) and M3 (mid-turn failover)
-   stay easy to test. Local mode sits behind *Settings → Advanced → Local engine*
-   as a power-user toggle.
-   - Implication for M6: Local is a separate module (`core/termux`) with its own
-     first-run flow; it must never be on the default launch path.
-   - Implication for onboarding: no "Install Termux" step in the default flow.
+1. **Default mode — Hosted first, Local opt-in (future design).**
+   The current app calls providers directly from the phone (no hosted server or
+   bundled Termux engine exists yet). The original Hosted-first rationale stands
+   for the future split: Local remains opt-in behind a settings toggle, never on
+   the default launch path, with no "Install Termux" onboarding step in the
+   default flow.
 
-2. **Model selection — curated list + free-text override.**
-   Each provider ships a curated list of known models with window sizes. The
-   Providers screen also has an *Other / custom modelId* field that accepts any
-   string and uses a conservative default context window (128k) until the user
-   overrides it.
-   - Implication for the health pool: `modelId` is part of `proofKey` (R8), so
-     editing a custom id invalidates its proof automatically.
-   - Implication for compaction: a custom model's window comes from the override,
-     falling back to 128k, never to "unlimited".
+2. **Model selection — built-in keyless Free catalog + curated BYOK presets + free-text override.**
+   Built-in Free models (56 zero-cost OpenCode inference models, default
+   `deepseek-v4.1-flash-free`) need no API key and never receive an auth header.
+   BYOK presets ship curated model lists with window sizes; the model sheet and
+   provider dialog also accept any custom model id, using a conservative 128k
+   context window. Selecting a model promotes a profile serving that endpoint
+   (keeping its saved key) or adds a new primary and demotes the old primary to
+   failover. Failover order is the ordered profile list in Settings.
+   - Implication for the health pool: `modelId` and the profile key/endpoint stamp
+     are part of `proofKey` (R8), so editing any of them invalidates its proof.
+   - Implication for compaction: a custom model's window falls back to 128k,
+     never to "unlimited".
 
-3. **ToolHost scope** — still open; proposal: shell + file read/write/diff for M1,
-   git operations as a later addition.
+3. **ToolHost scope** — still open; shell/file/tool execution is not implemented
+   in the current chat client.
 
 4. **Name risk** — still open; "LeakCode" reads as credential theft to store
    reviewers. Keep as the in-community name; ship under a neutral store title if
    it gets flagged.
+
+5. **Keys and Free models** — the app ships no keys. Built-in Free models use
+   OpenCode's keyless public endpoint, whose limits are per exit address; BYOK
+   keys are optional and stored only in Keystore-backed encrypted prefs.
