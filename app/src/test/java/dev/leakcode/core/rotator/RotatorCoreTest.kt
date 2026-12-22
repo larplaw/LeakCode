@@ -51,6 +51,7 @@ class RotatorCoreTest {
     @Test fun `normalize accepts bare and scheme forms and strips auth`() {
         assertEquals("http://1.2.3.4:8080", ProxyFeed.normalize("1.2.3.4:8080"))
         assertEquals("http://1.2.3.4:8080", ProxyFeed.normalize("http://user:pass@1.2.3.4:8080/"))
+        assertEquals("http://1.2.3.4:8080", ProxyFeed.normalize("HTTP://1.2.3.4:8080"))
         assertNull(ProxyFeed.normalize("socks5://1.2.3.4:1080"))
         assertNull(ProxyFeed.normalize("1.2.3.4"))
         assertNull(ProxyFeed.normalize("1.2.3.4:0"))

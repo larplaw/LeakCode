@@ -26,7 +26,7 @@ attribution in the About text.
 
 | Step | opencode-infinite | ZappCode | LeakCode now |
 |---|---|---|---|
-| Trigger | `provider.free-limit` event / retry hook | Quota-wall body signatures (`free usage limit reached`, `quota exceeded`, …) | `Wall.Clock` from `Classifier` (429 / metered) |
+| Trigger | `provider.free-limit` event / retry hook | Quota-wall body signatures (`free usage limit reached`, `quota exceeded`, …) | `Wall.Clock` from `Classifier` (429 or the same quota-wall body signatures on any HTTP status) |
 | Exit source | WARP direct (free registration + wireproxy), WARP app CLI, public proxy lists, Tor | Pool of registered WARP profiles (spare identities) | Public HTTP proxy lists (5 feeds, cap 400) |
 | Burn | Last exit IP, up to 200, persisted | IPv6 /64 and /48 family, per day, up to 200 | `/64` or `/24` bucket + `/48` or `/16` family, 200 entries, 24 h TTL |
 | Probe | `GET cloudflare.com/cdn-cgi/trace` through candidate proxy, 8 s timeout, batches of 24 | Egress measured through the tunnel: v4, v6 /64, edge colo | `ProxyRotator.traceVia` → `TraceParser` |

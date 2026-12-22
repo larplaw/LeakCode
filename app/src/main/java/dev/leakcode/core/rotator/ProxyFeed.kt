@@ -23,7 +23,7 @@ object ProxyFeed {
         if (text.isEmpty() || text.length > 200) return null
         val withScheme = if (text.contains("://")) text else "http://$text"
         if (!withScheme.lowercase().startsWith("http://")) return null
-        val rest = withScheme.removePrefix("http://")
+        val rest = withScheme.substring(7)
         val afterAuth = rest.substringAfterLast('@', rest)
         val authority = afterAuth.substringBefore('/')
         val colon = authority.lastIndexOf(':')

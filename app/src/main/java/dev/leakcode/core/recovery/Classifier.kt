@@ -22,6 +22,16 @@ object Classifier {
         RegexOption.IGNORE_CASE,
     )
 
+    /**
+     * ZappCode's QuotaWall text signatures. Providers sometimes send metering
+     * walls as 400/401/402/403/500 with these bodies instead of 429; they are
+     * address/account quota walls and should rotate/recover, not stop as auth.
+     */
+    private val QUOTA = Regex(
+        """free usage limit reached|workspace usage limit reached|spend limit for this model|usage limit reached|freeusagelimiterror|budgetlimiterror|gousagelimiterror|quota exceeded|insufficient_quota|requires more credits|settings/credits""",
+        RegexOption.IGNORE_CASE,
+    )
+
     private val RETRY_MS_BODY = Regex(""""retry_after_ms"\s*:\s*(\d+)""")
     private val RETRY_S_BODY = Regex(""""retry_after"\s*:\s*(\d+(?:\.\d+)?)""")
     private val RETRY_DELAY = Regex("""retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"""")
@@ -38,7 +48,13 @@ object Classifier {
     ): Wall {
         val text = body.orEmpty()
 
-        // 1. Auth first: retrying a bad key burns nothing but hides the real problem.
+        // 1. Quota walls win over the status code: a metered account can arrive
+        // as 400/401/402/403/500 with a quota error body.
+        if (QUOTA.containsMatchIn(text)) {
+            return Wall.Clock(parseRetryAfterMs(headers, text) ?: DEFAULT_CLOCK_MS)
+        }
+
+        // 2. Auth: retrying a bad key burns nothing but hides the real problem.
         if (status == 401 || status == 403) return Wall.Unauthorized
 
         // 2. A refusal is never a rate limit, even if the status is 429.

@@ -44,6 +44,15 @@ class ClassifierTest {
         assertEquals(Wall.Down(503), Classifier.classify(503))
     }
 
+    @Test fun `quota bodies classify as clock even off 429`() {
+        val free = Classifier.classify(401, body = """{"error":{"type":"FreeUsageLimitError","message":"Free usage limit reached."}}""")
+        assertEquals(Wall.Clock(60_000L), free)
+        val credits = Classifier.classify(402, body = """{"error":"insufficient_quota"}""")
+        assertEquals(Wall.Clock(60_000L), credits)
+        val go = Classifier.classify(403, body = """{"error":{"type":"GoUsageLimitError"}}""")
+        assertEquals(Wall.Clock(60_000L), go)
+    }
+
     @Test fun `unknown status is fatal`() {
         assertIs<Wall.Fatal>(Classifier.classify(418))
     }
