@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -31,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.material3.MaterialTheme
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -265,4 +268,31 @@ fun SendSparkle(
             )
         }
     }
+}
+
+/**
+ * Loading placeholder shimmer. The sweep only moves while holiday effects are
+ * enabled, motion is allowed and the app is in the foreground; otherwise it
+ * falls back to a static bar.
+ */
+@Composable
+fun ShimmerBlock(
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val time = rememberSeconds(enabled)
+    val base = MaterialTheme.colorScheme.surfaceVariant
+    val highlight = MaterialTheme.colorScheme.outline
+    val t = time.value
+    val shift = ((t * 0.45f) % 1f) * 900f - 300f
+    val brush = Brush.horizontalGradient(
+        colors = listOf(base, highlight, base),
+        startX = shift,
+        endX = shift + 300f,
+    )
+    Spacer(
+        modifier
+            .height(16.dp)
+            .background(brush, MaterialTheme.shapes.medium),
+    )
 }

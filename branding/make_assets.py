@@ -160,12 +160,17 @@ def make_splash(logo: Image.Image) -> None:
 
 
 def make_notification(logo: Image.Image) -> None:
-    # White silhouette from the alpha channel; the L stays readable at 24dp.
+    # Flat white silhouette from the alpha channel; the L stays readable at 24dp.
     alpha = logo.getchannel("A")
     white = Image.new("RGBA", logo.size, (255, 255, 255, 0))
     white.putalpha(alpha)
-    square(white, 96, pad_ratio=0.08).save(OUT / "notification_icon.png")
+    icon = square(white, 96, pad_ratio=0.08)
+    icon.save(OUT / "notification_icon.png")
     print("  branding/out/notification_icon.png  (96px)")
+    folder = RES / "drawable-nodpi"
+    folder.mkdir(parents=True, exist_ok=True)
+    icon.save(folder / "notification_icon.png")
+    print("  app/src/main/res/drawable-nodpi/notification_icon.png")
 
 
 def main() -> None:

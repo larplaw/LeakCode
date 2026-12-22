@@ -1,6 +1,14 @@
 package dev.leakcode.ui.chat
 
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
@@ -69,6 +77,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -84,9 +93,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -94,6 +105,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.leakcode.R
 import dev.leakcode.core.compact.TokenEstimator
@@ -103,6 +116,7 @@ import dev.leakcode.core.provider.Role
 import dev.leakcode.ui.appVersionName
 import dev.leakcode.ui.effects.Holiday
 import dev.leakcode.ui.effects.SendSparkle
+import dev.leakcode.ui.effects.ShimmerBlock
 import dev.leakcode.ui.effects.Snowdrift
 import dev.leakcode.ui.effects.Snowfall
 import dev.leakcode.ui.effects.StatusLight
@@ -150,6 +164,8 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val version = remember(context) { appVersionName(context) }
+    val online = rememberOnline()
+    val haptics = LocalHapticFeedback.current
 
     val snow = settings.holiday && settings.snow
     val lights = settings.holiday && settings.lights
@@ -178,7 +194,10 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
             if (!imeVisible) {
                 BottomTabBar(
                     selected = selectedTab,
-                    onSelect = { selectedTab = it },
+                    onSelect = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = it
+                    },
                 )
             }
         },
@@ -209,6 +228,8 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                         latency = latency,
                         rotationOn = rotationOn,
                         hideStatus = imeVisible,
+                        online = online,
+                        soundOn = settings.holiday && settings.sounds,
                         snow = snow,
                         lights = lights,
                         favorites = favoriteModels,
@@ -320,6 +341,8 @@ private fun ChatContent(
     latency: Int?,
     rotationOn: Boolean,
     hideStatus: Boolean,
+    online: Boolean,
+    soundOn: Boolean,
     snow: Boolean,
     lights: Boolean,
     favorites: List<String>,
@@ -338,6 +361,22 @@ private fun ChatContent(
     onSend: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 25) }.getOrNull() }
+    DisposableEffect(Unit) {
+        onDispose { runCatching { tone?.release() } }
+    }
+    fun chime(type: Int) {
+        if (!soundOn) return
+        if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        runCatching { tone?.startTone(type, 60) }
+    }
+    var wasBusy by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) {
+        if (wasBusy && !busy) chime(ToneGenerator.TONE_PROP_ACK)
+        wasBusy = busy
+    }
     val atBottom by remember {
         derivedStateOf {
             val info = listState.layoutInfo
@@ -431,6 +470,22 @@ private fun ChatContent(
                 enabled = true,
             )
         }
+        if (!online) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                Text(
+                    "Offline — your draft is kept. Sending will fail until you reconnect.",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -470,7 +525,11 @@ private fun ChatContent(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = LeakTapTarget)
-                                        .clickable(enabled = !busy) { onStarter(prompt) },
+                                        .clickable(enabled = !busy) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            chime(ToneGenerator.TONE_PROP_BEEP)
+                                            onStarter(prompt)
+                                        },
                                 ) {
                                     Text(
                                         prompt,
@@ -486,7 +545,16 @@ private fun ChatContent(
                 items(messages, key = { it.id }) { item ->
                     when (item.kind) {
                         ChatViewModel.Kind.USER -> MessageBubble(item, onLongPress = { actionItem = item })
-                        ChatViewModel.Kind.ASSISTANT -> MessageBubble(item, onLongPress = { actionItem = item })
+                        ChatViewModel.Kind.ASSISTANT -> if (busy && item.text.isBlank()) {
+                            ShimmerBlock(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.7f)
+                                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                                enabled = snow || lights,
+                            )
+                        } else {
+                            MessageBubble(item, onLongPress = { actionItem = item })
+                        }
                         ChatViewModel.Kind.THINKING -> Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -566,7 +634,7 @@ private fun ChatContent(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             if (lights) {
-                                StatusLight(latencyMs = latency, online = true, enabled = true)
+                                StatusLight(latencyMs = latency, online = online, enabled = true)
                             }
                             Text(
                                 line,
@@ -660,7 +728,11 @@ private fun ChatContent(
                     )
                     Box(contentAlignment = Alignment.Center) {
                         Button(
-                            onClick = onSend,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                chime(ToneGenerator.TONE_PROP_BEEP)
+                                onSend()
+                            },
                             enabled = !busy && input.isNotBlank(),
                             shape = MaterialTheme.shapes.medium,
                             colors = androidx.compose.material3.ButtonDefaults.buttonColors(
@@ -1164,6 +1236,40 @@ private fun ModelSheet(
             }
         }
     }
+}
+
+@Composable
+private fun rememberOnline(): Boolean {
+    val context = LocalContext.current
+    var online by remember { mutableStateOf(true) }
+    DisposableEffect(context) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm == null) {
+            onDispose { }
+        } else {
+            val handler = Handler(Looper.getMainLooper())
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    online = true
+                }
+
+                override fun onLost(network: Network) {
+                    online = false
+                }
+
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    online = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }
+            }
+            val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            val registered = runCatching { cm.registerDefaultNetworkCallback(callback, handler) }.isSuccess
+            onDispose {
+                if (registered) runCatching { cm.unregisterNetworkCallback(callback) }
+            }
+        }
+    }
+    return online
 }
 
 private val STARTER_PROMPTS = listOf(
