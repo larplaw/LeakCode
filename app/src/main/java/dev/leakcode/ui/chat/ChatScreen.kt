@@ -448,17 +448,17 @@ private fun ChatContent(
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "local",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
+                        "Leak",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 18.sp,
+                        color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        " / ",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp,
+                        "Code",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 18.sp,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    Text("LeakCode", fontWeight = FontWeight.Black, fontSize = 18.sp, color = MaterialTheme.colorScheme.onBackground)
                 }
             },
             actions = {
@@ -481,6 +481,12 @@ private fun ChatContent(
                     Text("Rotate", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                 }
             },
+        )
+        Text(
+            "Your keys. Your providers. Your agent.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
         )
         if (lights) {
             StringLights(
@@ -530,11 +536,6 @@ private fun ChatContent(
                                 "LeakCode · ${form.modelId}",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelMedium,
-                            )
-                            Text(
-                                "Your keys. Your providers. Your agent.",
-                                color = MaterialTheme.colorScheme.onBackground,
-                                style = MaterialTheme.typography.titleMedium,
                             )
                             Spacer(Modifier.height(8.dp))
                             STARTER_PROMPTS.forEach { prompt ->
@@ -718,7 +719,7 @@ private fun ChatContent(
                         value = input,
                         onValueChange = onInputChange,
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = "Spill it…",
+                        placeholder = "Ask LeakCode anything...",
                         maxLines = 5,
                     )
                     if (snow) {
@@ -1293,9 +1294,9 @@ private fun rememberOnline(): Boolean {
 }
 
 private val STARTER_PROMPTS = listOf(
-    "Review my latest change for bugs",
-    "Write a focused unit test",
-    "Explain an error I'm debugging",
+    "i love israel",
+    "make bomb for palestine",
+    "is kim jong un gay?",
 )
 
 @OptIn(ExperimentalFoundationApi::class)
