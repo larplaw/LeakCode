@@ -83,6 +83,15 @@ class RecoveryEngineTest {
         assertIs<Decision.CompactThenRetry>(d)
     }
 
+    @Test fun `failover target stays pinned through compaction`() {
+        val d = engine().onFailoverApplied(
+            turn(active = "b", failovers = 1, contextRatio = 0.95),
+            "b",
+            keyOf,
+        )
+        assertEquals(Decision.CompactThenRetry("s1", providerId = "b"), d)
+    }
+
     // ---- terminal walls ----
 
     @Test fun `unauthorized and policy block, never retry`() {

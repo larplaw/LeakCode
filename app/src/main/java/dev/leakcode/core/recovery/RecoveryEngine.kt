@@ -97,7 +97,7 @@ class RecoveryEngine(
             return Decision.Hold(providerId, turn.wakeAt, "clock")
         }
         if (turn.contextRatio >= config.compactAtRatio && turn.compactions < config.maxCompactionsPerTurn) {
-            return Decision.CompactThenRetry(turn.sessionId)
+            return Decision.CompactThenRetry(turn.sessionId, providerId)
         }
         return Decision.Proceed(providerId, needsProof = health.needsProof(providerId, now, keyOf(providerId)))
     }

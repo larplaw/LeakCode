@@ -161,6 +161,45 @@ class TurnRunnerTest {
         assertEquals(TurnEvent.Finished("b"), events.last())
     }
 
+    @Test fun `failover uses the new provider window and keeps its target through compaction`() = runTest {
+        val b = FakeAdapter("b") { _ -> ok }
+        val a = FakeAdapter("a") { _ -> listOf(ProviderEvent.Failed(Wall.Down(503))) }
+        // A tiny declared window forces compaction before sending to the failover target.
+        val tinyWindow = ProviderConfig("b", "http://localhost", "m", 1, "alias-b")
+        val entries = linkedMapOf(
+            "a" to InMemoryProviderDirectory.Entry(providerConfig("a"), a, "key-a"),
+            "b" to InMemoryProviderDirectory.Entry(tinyWindow, b, "key-b"),
+        )
+        val store = InMemoryTurnStore()
+        var compactorWindow = 0
+        val runner = TurnRunner(
+            engine = RecoveryEngine(HealthPool(), clock = { testScheduler.currentTime }, recordClock = store::recordClock),
+            directory = InMemoryProviderDirectory(entries),
+            store = store,
+            scope = this,
+            compactor = Compactor { _, messages, window ->
+                compactorWindow = window
+                messages.takeLast(1)
+            },
+            clock = { testScheduler.currentTime },
+        )
+        val history = listOf(
+            ChatMessage(Role.USER, "one"),
+            ChatMessage(Role.ASSISTANT, "two"),
+            ChatMessage(Role.USER, "three"),
+        )
+        val events = mutableListOf<TurnEvent>()
+        runner.send("s1", history) { events += it }.join()
+
+        assertEquals(1, a.calls)
+        assertEquals(1, compactorWindow)
+        assertEquals(1, b.calls)
+        assertEquals(listOf(ChatMessage(Role.USER, "three")), b.lastMessages)
+        val compactAt = events.indexOfFirst { it is TurnEvent.Compacting }
+        assertTrue(compactAt >= 0 && compactAt < events.indexOfFirst { it is TurnEvent.TextDelta })
+        assertEquals(TurnEvent.Finished("b"), events.last())
+    }
+
     @Test fun `user send during a hold goes out immediately (R3)`() = runTest {
         val f = fixture(this, { testScheduler.currentTime }, listOf("a")) {
             { call -> if (call == 1) listOf(ProviderEvent.Failed(Wall.Clock(600_000L))) else ok }

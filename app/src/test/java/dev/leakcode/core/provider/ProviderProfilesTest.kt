@@ -134,7 +134,7 @@ class ProviderProfilesTest {
         assertEquals(listOf(b.id, a.id, c.id), ProviderProfiles.move(list, b.id, -1).map { it.id })
         assertEquals(listOf(a.id, b.id, c.id), ProviderProfiles.move(list, c.id, 5).map { it.id })
         assertEquals(listOf(a.id, b.id, c.id), ProviderProfiles.move(list, a.id, -3).map { it.id })
-        assertEquals(listOf(b.id, c.id, a.id), ProviderProfiles.move(list, a.id, 1).map { it.id })
+        assertEquals(listOf(b.id, a.id, c.id), ProviderProfiles.move(list, a.id, 1).map { it.id })
         assertEquals(list, ProviderProfiles.move(list, "missing", 1))
     }
 

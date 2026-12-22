@@ -236,6 +236,7 @@ class TurnRunner(
                 }
 
                 is Decision.CompactThenRetry -> {
+                    val pinnedProvider = decision.providerId
                     onEvent(TurnEvent.Compacting(sessionId))
                     val window = directory.config(turn.activeProviderId ?: "")?.contextWindow ?: 128_000
                     val compacted = compactor.compact(sessionId, activeHistory, window)
@@ -248,7 +249,11 @@ class TurnRunner(
                     turn = turn.compacted()
                     turn = withRatio(turn, activeHistory)
                     store.save(turn)
-                    decision = engine.onTurnStart(turn, directory::keyOf)
+                    decision = if (pinnedProvider != null) {
+                        engine.onFailoverApplied(turn, pinnedProvider, directory::keyOf)
+                    } else {
+                        engine.onTurnStart(turn, directory::keyOf)
+                    }
                 }
 
                 is Decision.Rotate -> {
@@ -272,7 +277,7 @@ class TurnRunner(
                 }
 
                 is Decision.Failover -> {
-                    turn = turn.movedTo(decision.providerId)
+                    turn = withRatio(turn.movedTo(decision.providerId), activeHistory)
                     store.save(turn)
                     onEvent(TurnEvent.Failover(decision.from, decision.providerId))
                     decision = engine.onFailoverApplied(turn, decision.providerId, directory::keyOf)

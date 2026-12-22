@@ -14,8 +14,14 @@ sealed interface Decision {
     /** Do not send until [until] (ms epoch). Scoped to [providerId]. */
     data class Hold(val providerId: String, val until: Long, val reason: String) : Decision
 
-    /** Compact the session, then call onTurnStart again. Bounded by R5. */
-    data class CompactThenRetry(val sessionId: String) : Decision
+    /**
+     * Compact the session, then retry. When non-null, [providerId] is a failover
+     * target that must stay pinned for the retry even if it is still PARKED.
+     */
+    data class CompactThenRetry(
+        val sessionId: String,
+        val providerId: String? = null,
+    ) : Decision
 
     /** Move this turn to [providerId] (a different account / budget). */
     data class Failover(val providerId: String, val from: String?) : Decision
