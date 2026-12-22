@@ -255,6 +255,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                         onMenu = { scope.launch { drawerState.open() } },
                         onSearch = { showSearch = true },
                         onRotate = { vm.rotateNow() },
+                        onStop = { vm.stop() },
                         onRetry = { vm.retry() },
                         onStarter = { prompt ->
                             if (!busy) {
@@ -376,6 +377,7 @@ private fun ChatContent(
     onMenu: () -> Unit,
     onSearch: () -> Unit,
     onRotate: () -> Unit,
+    onStop: () -> Unit,
     onRetry: () -> Unit,
     onStarter: (String) -> Unit,
     onSend: () -> Unit,
@@ -741,9 +743,9 @@ private fun ChatContent(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             chime(ToneGenerator.TONE_PROP_BEEP)
-                            onSend()
+                            if (busy) onStop() else onSend()
                         },
-                        enabled = !busy && input.isNotBlank(),
+                        enabled = busy || input.isNotBlank(),
                         shape = MaterialTheme.shapes.medium,
                         contentPadding = PaddingValues(0.dp),
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
@@ -755,7 +757,11 @@ private fun ChatContent(
                             .glassBorder(cornerRadius = LeakRadius, shine = !performanceMode),
                     ) {
                         if (busy) {
-                            Text("…", fontWeight = FontWeight.SemiBold)
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Stop generating",
+                                modifier = Modifier.size(22.dp),
+                            )
                         } else {
                             Icon(
                                 imageVector = LeakIcons.SendArrow,

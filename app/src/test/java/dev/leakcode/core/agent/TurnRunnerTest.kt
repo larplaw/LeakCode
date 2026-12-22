@@ -14,6 +14,8 @@ import dev.leakcode.core.recovery.RecoveryEngine
 import dev.leakcode.core.recovery.Wall
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runCurrent
@@ -304,4 +306,41 @@ class TurnRunnerTest {
         assertEquals(1, a.calls)
         assertTrue(testScheduler.currentTime >= 120_000L)
     }
+
+    @Test fun `cancel stops a streaming turn without emitting a failure`() = runTest {
+        val adapter = object : ProviderAdapter {
+            override val id = "a"
+            override val defaultBaseUrl = "http://localhost"
+            override val curatedModels: List<ModelInfo> = emptyList()
+            override suspend fun probe(config: ProviderConfig, apiKey: String) = true
+            override suspend fun verify(config: ProviderConfig, apiKey: String) = true
+            override fun classify(status: Int, headers: Map<String, String>, body: String?): Wall =
+                Classifier.classify(status, headers, body)
+            override fun send(
+                config: ProviderConfig,
+                apiKey: String,
+                messages: List<ChatMessage>,
+            ): Flow<ProviderEvent> = flow {
+                emit(ProviderEvent.Delta("partial"))
+                awaitCancellation()
+            }
+        }
+        val store = InMemoryTurnStore()
+        val entries = linkedMapOf("a" to InMemoryProviderDirectory.Entry(providerConfig("a"), adapter, "key-a"))
+        val runner = TurnRunner(
+            engine = RecoveryEngine(HealthPool(), clock = { testScheduler.currentTime }, recordClock = store::recordClock),
+            directory = InMemoryProviderDirectory(entries),
+            store = store,
+            scope = this,
+            clock = { testScheduler.currentTime },
+        )
+        val events = mutableListOf<TurnEvent>()
+        val job = runner.send("s1", hello) { events += it }
+        runCurrent()
+        assertEquals(listOf<TurnEvent>(TurnEvent.TextDelta("partial")), events)
+
+        job.cancelAndJoin()
+        assertEquals(listOf<TurnEvent>(TurnEvent.TextDelta("partial")), events)
+    }
+
 }

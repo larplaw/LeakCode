@@ -27,6 +27,7 @@ import dev.leakcode.core.recovery.RecoveryConfig
 import dev.leakcode.core.recovery.RecoveryEngine
 import dev.leakcode.core.recovery.Wall
 import dev.leakcode.core.rotator.ProxyRotator
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -132,6 +133,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var runner: TurnRunner? = null
     private var sessionId = "local-session"
     private val historyCompactor = HistoryCompactor()
+    private var activeJob: Job? = null
+    private var activeAssistantId: Long? = null
 
     fun saveProvider(baseUrl: String, modelId: String, apiKey: String) {
         val base = baseUrl.trim().ifEmpty { DEFAULT_BASE }
@@ -392,10 +395,34 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         sendStartedAt = System.currentTimeMillis()
 
         val history = buildHistory()
+        activeAssistantId = assistantId
         try {
-            runnerFor(form).send(sessionId, history) { event -> onEvent(event, assistantId) }
+            activeJob = runnerFor(form).send(sessionId, history) { event -> onEvent(event, assistantId) }
         } catch (t: Throwable) {
             onEvent(TurnEvent.Failed(Wall.Fatal(t)), assistantId)
+        }
+    }
+
+    /** Stops the active generation, keeping any partial text already streamed. */
+    fun stop() {
+        if (!_busy.value) return
+        val assistantId = activeAssistantId
+        activeAssistantId = null
+        activeJob?.cancel()
+        activeJob = null
+        runner?.cancel(sessionId)
+        flushStreamNow()
+        val hadText = assistantId != null &&
+            _items.value.any { it.id == assistantId && it.kind == Kind.ASSISTANT && it.text.isNotBlank() }
+        _items.value = _items.value.filterNot { item ->
+            item.kind == Kind.THINKING ||
+                (item.id == assistantId && item.kind == Kind.ASSISTANT && item.text.isBlank())
+        }
+        thinkingId = null
+        _busy.value = false
+        _status.value = "Stopped"
+        if (!hadText) {
+            append(Kind.ERROR, "Stopped before any reply.")
         }
     }
 
@@ -409,6 +436,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
 
     private fun onEvent(event: TurnEvent, assistantId: Long) {
+        if (activeAssistantId != assistantId) return
         when (event) {
             is TurnEvent.TextDelta -> {
                 if (_latencyMs.value == null && sendStartedAt > 0L) {
@@ -434,12 +462,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 flushStreamNow()
                 _status.value = null
                 _busy.value = false
+                activeJob = null
+                activeAssistantId = null
+                dropThinking()
             }
             is TurnEvent.Blocked -> {
                 flushStreamNow()
                 _status.value = null
                 _busy.value = false
+                activeJob = null
+                activeAssistantId = null
                 dropEmptyReply(assistantId)
+                dropThinking()
                 val msg = when (event.reason) {
                     BlockReason.NeedsAuth -> "Provider rejected the API key (401/403). Fix it in Settings."
                     BlockReason.PolicyRefusal -> "The model refused this request."
@@ -451,7 +485,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 flushStreamNow()
                 _status.value = null
                 _busy.value = false
+                activeJob = null
+                activeAssistantId = null
                 dropEmptyReply(assistantId)
+                dropThinking()
                 val msg = when (val wall = event.wall) {
                     is Wall.Clock -> "Provider still rate limited — try again shortly."
                     Wall.Size -> "Conversation is too large for this model's context window."
@@ -531,6 +568,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _items.value = _items.value.filterNot {
             (it.id == assistantId || it.kind == Kind.THINKING) && it.text.isBlank()
         }
+    }
+
+    /** Reasoning is live scratch; don't leave raw thinking rows in the transcript. */
+    private fun dropThinking() {
+        thinkingId = null
+        _items.value = _items.value.filterNot { it.kind == Kind.THINKING }
     }
 
     companion object {

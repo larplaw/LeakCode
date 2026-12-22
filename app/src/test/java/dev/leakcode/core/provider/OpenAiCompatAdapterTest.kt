@@ -1,8 +1,13 @@
 package dev.leakcode.core.provider
 
 import dev.leakcode.core.recovery.Wall
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -11,6 +16,8 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import java.util.concurrent.TimeUnit
 
 class OpenAiCompatAdapterTest {
 
@@ -151,6 +158,33 @@ class OpenAiCompatAdapterTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"choices":[]}"""))
         assertNull(adapter.prove(config, "key"))
         assertEquals("Bearer key", server.takeRequest().getHeader("Authorization"))
+    }
+
+    @Test fun `cancelling collection aborts a slow stream promptly`() = runBlocking {
+        val body = buildString {
+            repeat(200) { i ->
+                append("data: {\"choices\":[{\"delta\":{\"content\":\"chunk$i\"}}]}\n\n")
+            }
+            append("data: [DONE]\n\n")
+        }
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(body)
+                .throttleBody(64, 100, TimeUnit.MILLISECONDS),
+        )
+        val first = CompletableDeferred<Unit>()
+        val job = launch(Dispatchers.IO) {
+            adapter.send(config, "key", hello).collect { event ->
+                if (event is ProviderEvent.Delta) first.complete(Unit)
+            }
+        }
+        withTimeout(5_000) { first.await() }
+        val started = System.nanoTime()
+        withTimeout(3_000) { job.cancelAndJoin() }
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertTrue(elapsedMs < 2_500, "cancel took ${elapsedMs}ms")
     }
 
     @Test fun `free endpoint never receives a key`() {
