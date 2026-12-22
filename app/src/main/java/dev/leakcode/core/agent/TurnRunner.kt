@@ -73,12 +73,13 @@ class InMemoryProviderDirectory(
     override fun apiKey(providerId: String): String? = entries[providerId]?.apiKey
 }
 
-/** Implemented by `ContextCompactor`; a request that cannot compact fails honestly. */
+/** Implemented by `HistoryCompactor` wiring; a request that cannot compact fails honestly. */
 fun interface Compactor {
-    suspend fun compact(sessionId: String): Boolean
+    /** Returns the reduced history to retry with, or null when compaction is impossible. */
+    suspend fun compact(sessionId: String, history: List<ChatMessage>): List<ChatMessage>?
 
     companion object {
-        val Noop = Compactor { false }
+        val Noop = Compactor { _, _ -> null }
     }
 }
 
@@ -91,6 +92,7 @@ sealed interface TurnEvent {
     data class Rotated(val providerId: String, val egressIp: String?, val message: String) : TurnEvent
     data class RotateFailed(val message: String) : TurnEvent
     data class Compacting(val sessionId: String) : TurnEvent
+    data class Compacted(val dropped: Int) : TurnEvent
     data class Finished(val providerId: String) : TurnEvent
     data class Blocked(val reason: BlockReason) : TurnEvent
     data class Failed(val wall: Wall) : TurnEvent
@@ -161,11 +163,12 @@ class TurnRunner(
         clearHold: Boolean,
         onEvent: (TurnEvent) -> Unit,
     ) {
+        var activeHistory = history
         val order = directory.order
         var turn = (store.load(sessionId) ?: TurnState(sessionId, order)).copy(providerOrder = order)
         if (turn.activeProviderId == null) turn = turn.copy(activeProviderId = order.firstOrNull())
         if (clearHold) turn = turn.clearedHold()
-        turn = withRatio(turn, history)
+        turn = withRatio(turn, activeHistory)
         store.save(turn)
 
         var decision: Decision = engine.onTurnStart(turn, directory::keyOf)
@@ -173,7 +176,7 @@ class TurnRunner(
         while (true) {
             when (decision) {
                 is Decision.Proceed -> {
-                    turn = withRatio(turn.copy(activeProviderId = decision.providerId), history)
+                    turn = withRatio(turn.copy(activeProviderId = decision.providerId), activeHistory)
                     store.save(turn)
 
                     val adapter = directory.adapter(decision.providerId)
@@ -198,7 +201,7 @@ class TurnRunner(
                         )
                     }
 
-                    val wall = sendOnce(adapter, config, key, history, onEvent)
+                    val wall = sendOnce(adapter, config, key, activeHistory, onEvent)
                     if (wall == null) {
                         engine.health.markProven(decision.providerId, directory.keyOf(decision.providerId), clock())
                         store.clear(sessionId)
@@ -219,12 +222,15 @@ class TurnRunner(
 
                 is Decision.CompactThenRetry -> {
                     onEvent(TurnEvent.Compacting(sessionId))
-                    if (!compactor.compact(sessionId)) {
+                    val compacted = compactor.compact(sessionId, activeHistory)
+                    if (compacted.isNullOrEmpty() || compacted.size >= activeHistory.size) {
                         onEvent(TurnEvent.Failed(Wall.Size))
                         return
                     }
+                    onEvent(TurnEvent.Compacted(activeHistory.size - compacted.size))
+                    activeHistory = compacted
                     turn = turn.compacted()
-                    turn = withRatio(turn, history)
+                    turn = withRatio(turn, activeHistory)
                     store.save(turn)
                     decision = engine.onTurnStart(turn, directory::keyOf)
                 }

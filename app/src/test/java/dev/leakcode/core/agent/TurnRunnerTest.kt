@@ -35,6 +35,7 @@ class TurnRunnerTest {
         var calls = 0
         var probes = 0
         var verifies = 0
+        var lastMessages: List<ChatMessage> = emptyList()
 
         override suspend fun probe(config: ProviderConfig, apiKey: String): Boolean {
             probes++
@@ -55,6 +56,7 @@ class TurnRunnerTest {
             messages: List<ChatMessage>,
         ): Flow<ProviderEvent> = flow {
             calls++
+            lastMessages = messages
             script(calls).forEach { emit(it) }
         }
     }
@@ -81,6 +83,7 @@ class TurnRunnerTest {
         scope: CoroutineScope,
         now: () -> Long,
         order: List<String>,
+        compactor: Compactor = Compactor.Noop,
         scripts: (String) -> (Int) -> List<ProviderEvent>,
     ): Fixture {
         val adapters = order.associateWith { FakeAdapter(it, scripts(it)) }
@@ -96,6 +99,7 @@ class TurnRunnerTest {
             directory = InMemoryProviderDirectory(entries),
             store = store,
             scope = scope,
+            compactor = compactor,
             clock = now,
         )
         return Fixture(runner, adapters, store, pool)
@@ -227,6 +231,46 @@ class TurnRunnerTest {
         assertEquals(0, a.probes + a.verifies)
         assertEquals(1, pool.healthOf("a").strikes)
         assertEquals(listOf(TurnEvent.Failover("a", "b"), TurnEvent.TextDelta("hi"), TurnEvent.Finished("b")), events)
+    }
+
+    @Test fun `size wall compacts history and retries with the trimmed suffix`() = runTest {
+        val history = listOf(
+            ChatMessage(Role.USER, "one"),
+            ChatMessage(Role.ASSISTANT, "two"),
+            ChatMessage(Role.USER, "three"),
+        )
+        val f = fixture(
+            scope = this,
+            now = { testScheduler.currentTime },
+            order = listOf("a"),
+            compactor = Compactor { _, messages -> messages.takeLast(1) },
+        ) { id ->
+            { call -> if (call == 1) listOf(ProviderEvent.Failed(Wall.Size)) else ok }
+        }
+        val events = mutableListOf<TurnEvent>()
+        f.runner.send("s1", history) { events += it }.join()
+
+        assertEquals(2, f.adapters.getValue("a").calls)
+        assertEquals(listOf(ChatMessage(Role.USER, "three")), f.adapters.getValue("a").lastMessages)
+        assertTrue(events.any { it is TurnEvent.Compacting })
+        assertEquals(TurnEvent.Compacted(2), events[events.indexOfFirst { it is TurnEvent.Compacting } + 1])
+        assertEquals(TurnEvent.Finished("a"), events.last())
+    }
+
+    @Test fun `size wall fails honestly when compactor cannot shrink history`() = runTest {
+        val f = fixture(
+            scope = this,
+            now = { testScheduler.currentTime },
+            order = listOf("a"),
+            compactor = Compactor { _, messages -> messages },
+        ) {
+            { _ -> listOf(ProviderEvent.Failed(Wall.Size)) }
+        }
+        val events = mutableListOf<TurnEvent>()
+        f.runner.send("s1", hello) { events += it }.join()
+
+        assertEquals(1, f.adapters.getValue("a").calls)
+        assertEquals(TurnEvent.Failed(Wall.Size), events.last())
     }
 
     @Test fun `proof Clock records the wall and holds before retrying proof`() = runTest {

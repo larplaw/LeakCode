@@ -30,7 +30,7 @@ class FreeModelsTest {
             assertEquals(FreeModels.DEFAULT_MODEL, FreeModels.find(old)?.id)
             assertEquals(FreeModels.contextWindow(FreeModels.DEFAULT_MODEL), FreeModels.contextWindow(old))
         }
-        assertEquals(" custom-model ", FreeModels.canonical(" custom-model "))
+        assertEquals("custom-model", FreeModels.canonical(" custom-model "))
     }
 
     @Test fun `unknown ids keep conservative fallback window and label`() {

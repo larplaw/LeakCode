@@ -9,10 +9,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import dev.leakcode.core.agent.Compactor
 import dev.leakcode.core.agent.InMemoryProviderDirectory
 import dev.leakcode.core.agent.InMemoryTurnStore
 import dev.leakcode.core.agent.TurnEvent
 import dev.leakcode.core.agent.TurnRunner
+import dev.leakcode.core.compact.HistoryCompactor
 import dev.leakcode.core.provider.ChatMessage
 import dev.leakcode.core.provider.FreeModels
 import dev.leakcode.core.provider.OpenAiCompatAdapter
@@ -129,6 +131,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private var runner: TurnRunner? = null
     private var sessionId = "local-session"
+    private val historyCompactor = HistoryCompactor()
 
     fun saveProvider(baseUrl: String, modelId: String, apiKey: String) {
         val base = baseUrl.trim().ifEmpty { DEFAULT_BASE }
@@ -305,9 +308,32 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             directory = directory,
             store = store,
             scope = viewModelScope,
+            compactor = Compactor { _, history -> compactHistory(history, form.contextWindow) },
             rotator = if (_rotation.value) rotator else null,
             clock = System::currentTimeMillis,
         ).also { runner = it }
+    }
+
+    /**
+     * Trims the oldest transcript rows alongside the sliding-window history
+     * so the UI, the next turn's history, and the retry all agree.
+     */
+    private fun compactHistory(history: List<ChatMessage>, contextWindow: Int): List<ChatMessage>? {
+        val compacted = historyCompactor.compact(history, contextWindow) ?: return null
+        var remaining = history.size - compacted.size
+        _items.value = _items.value.filter { item ->
+            if (item.kind == Kind.THINKING || item.kind == Kind.ERROR) return@filter false
+            if (remaining > 0 && item.text.isNotBlank() &&
+                (item.kind == Kind.USER || item.kind == Kind.ASSISTANT)
+            ) {
+                remaining--
+                false
+            } else {
+                true
+            }
+        }
+        thinkingId = null
+        return compacted
     }
 
     fun setRotationEnabled(enabled: Boolean) {
@@ -395,6 +421,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is TurnEvent.Rotated -> _status.value = "New exit ${event.egressIp ?: "?"} — retrying ${event.providerId}"
             is TurnEvent.RotateFailed -> _status.value = "Rotation failed (${event.message}) — falling back"
             is TurnEvent.Compacting -> _status.value = "Compacting conversation…"
+            is TurnEvent.Compacted ->
+                _status.value = "Compacted conversation (trimmed ${event.dropped} older messages) — retrying"
             is TurnEvent.Finished -> {
                 flushStreamNow()
                 _status.value = null
