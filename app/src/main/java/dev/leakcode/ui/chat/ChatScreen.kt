@@ -167,7 +167,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val online = rememberOnline()
     val haptics = LocalHapticFeedback.current
 
-    val snow = settings.holiday && settings.snow
+    val snow = settings.holiday && settings.snow && !settings.performanceMode
     val lights = settings.holiday && settings.lights
 
     BackHandler(enabled = showSearch) { showSearch = false }
@@ -232,6 +232,8 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                         soundOn = settings.holiday && settings.sounds,
                         snow = snow,
                         lights = lights,
+                        holiday = settings.holiday,
+                        performanceMode = settings.performanceMode,
                         favorites = favoriteModels,
                         input = input,
                         onInputChange = { input = it },
@@ -283,7 +285,10 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                         },
                     )
                     if (lights) {
-                        StringLights(modifier = Modifier.padding(horizontal = 16.dp), enabled = true)
+                        StringLights(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            enabled = !settings.performanceMode,
+                        )
                     }
                     SettingsScreen(
                         settings = settings,
@@ -291,6 +296,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                         onSnow = vm::setSnow,
                         onLights = vm::setLights,
                         onSounds = vm::setSounds,
+                        onPerformance = vm::setPerformanceMode,
                         onOpenProvider = { showProvider = true },
                     )
                 }
@@ -345,6 +351,8 @@ private fun ChatContent(
     soundOn: Boolean,
     snow: Boolean,
     lights: Boolean,
+    holiday: Boolean,
+    performanceMode: Boolean,
     favorites: List<String>,
     input: String,
     onInputChange: (String) -> Unit,
@@ -467,7 +475,7 @@ private fun ChatContent(
         if (lights) {
             StringLights(
                 modifier = Modifier.padding(horizontal = 16.dp),
-                enabled = true,
+                enabled = !performanceMode,
             )
         }
         if (!online) {
@@ -550,7 +558,7 @@ private fun ChatContent(
                                 modifier = Modifier
                                     .fillMaxWidth(0.7f)
                                     .padding(horizontal = 4.dp, vertical = 8.dp),
-                                enabled = snow || lights,
+                                enabled = holiday && !performanceMode,
                             )
                         } else {
                             MessageBubble(item, onLongPress = { actionItem = item })
@@ -561,7 +569,7 @@ private fun ChatContent(
                             modifier = Modifier.padding(horizontal = 8.dp),
                         ) {
                             if (lights) {
-                                ThinkingLights(enabled = true)
+                                ThinkingLights(enabled = !performanceMode)
                             }
                             Text(
                                 item.text.ifBlank { "Thinking" },
@@ -634,7 +642,7 @@ private fun ChatContent(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             if (lights) {
-                                StatusLight(latencyMs = latency, online = online, enabled = true)
+                                StatusLight(latencyMs = latency, online = online, enabled = !performanceMode)
                             }
                             Text(
                                 line,
@@ -746,7 +754,7 @@ private fun ChatContent(
                         SendSparkle(
                             trigger = sparkleTrigger,
                             modifier = Modifier.matchParentSize(),
-                            enabled = snow || lights,
+                            enabled = holiday && !performanceMode,
                         )
                     }
                 }

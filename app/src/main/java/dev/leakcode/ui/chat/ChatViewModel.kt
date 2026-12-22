@@ -1,6 +1,8 @@
 package dev.leakcode.ui.chat
 
+import android.app.ActivityManager
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -49,7 +51,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val snow: Boolean = true,
         val lights: Boolean = true,
         val sounds: Boolean = true,
+        val performanceMode: Boolean = false,
     )
+
+    /** Default Performance mode for low-RAM devices; the stored pref overrides it. */
+    private val lowRamDevice: Boolean =
+        (app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
 
     private val prefs = EncryptedSharedPreferences.create(
         app,
@@ -183,6 +190,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         snow = prefs.getBoolean(KEY_SNOW, true),
         lights = prefs.getBoolean(KEY_LIGHTS, true),
         sounds = prefs.getBoolean(KEY_SOUNDS, true),
+        performanceMode = prefs.getBoolean(KEY_PERFORMANCE, lowRamDevice),
     )
 
     fun setHoliday(enabled: Boolean) {
@@ -203,6 +211,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun setSounds(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SOUNDS, enabled).apply()
         _settings.value = _settings.value.copy(sounds = enabled)
+    }
+
+    fun setPerformanceMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PERFORMANCE, enabled).apply()
+        _settings.value = _settings.value.copy(performanceMode = enabled)
     }
 
     private fun loadForm(): ProviderForm = ProviderForm(
@@ -388,6 +401,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_SNOW = "holiday_snow"
         private const val KEY_LIGHTS = "holiday_lights"
         private const val KEY_SOUNDS = "holiday_sounds"
+        private const val KEY_PERFORMANCE = "performance_mode"
         private const val KEY_WELCOME = "welcome_seen"
         private const val KEY_RECENT_SEARCHES = "recent_searches"
         private const val KEY_FAVORITE_MODELS = "favorite_models"

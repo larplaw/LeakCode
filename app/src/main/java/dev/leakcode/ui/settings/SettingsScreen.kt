@@ -33,6 +33,7 @@ fun SettingsScreen(
     onSnow: (Boolean) -> Unit,
     onLights: (Boolean) -> Unit,
     onSounds: (Boolean) -> Unit,
+    onPerformance: (Boolean) -> Unit,
     onOpenProvider: () -> Unit,
 ) {
     Column(
@@ -48,6 +49,15 @@ fun SettingsScreen(
             fontWeight = FontWeight.Black,
             color = MaterialTheme.colorScheme.onBackground,
         )
+
+        SettingsCard(title = "Performance") {
+            SettingSwitch(
+                title = "Performance mode",
+                subtitle = "Turns off shine, snow, sparkles and shimmer; lights stay static. On by default on low-RAM devices.",
+                checked = settings.performanceMode,
+                onChange = onPerformance,
+            )
+        }
 
         SettingsCard(title = "Holiday") {
             SettingSwitch(
