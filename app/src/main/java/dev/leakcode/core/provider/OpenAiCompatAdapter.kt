@@ -46,7 +46,7 @@ class OpenAiCompatAdapter(
         runCatching {
             val request = Request.Builder()
                 .url(config.endpoint("/models"))
-                .header("Authorization", "Bearer $apiKey")
+                .applyAuth(config, apiKey)
                 .get()
                 .build()
             client.newCall(request).execute().use { it.isSuccessful }
@@ -68,12 +68,65 @@ class OpenAiCompatAdapter(
             }.toString()
             val request = Request.Builder()
                 .url(config.endpoint("/chat/completions"))
-                .header("Authorization", "Bearer $apiKey")
+                .applyAuth(config, apiKey)
                 .header("Content-Type", "application/json")
                 .post(body.toRequestBody(JSON_MEDIA))
                 .build()
             client.newCall(request).execute().use { it.isSuccessful }
         }.getOrDefault(false)
+    }
+
+    /**
+     * Real one-token completion proof. Mirrors ZappCode's provider probe and
+     * does not depend on `GET /models`, which keyless gateways may refuse.
+     * Returns null when proven, otherwise the classified wall.
+     */
+    override suspend fun prove(config: ProviderConfig, apiKey: String): Wall? = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("model", config.modelId)
+            put("max_tokens", 1)
+            put("stream", false)
+            putJsonArray("messages") {
+                addJsonObject {
+                    put("role", "user")
+                    put("content", "ping")
+                }
+            }
+        }.toString()
+        val request = Request.Builder()
+            .url(config.endpoint("/chat/completions"))
+            .applyAuth(config, apiKey)
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON_MEDIA))
+            .build()
+        try {
+            client.newCall(request).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    null
+                } else {
+                    val text = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+                    val wall = classify(resp.code, resp.headers.toMap(), text)
+                    if (wall is Wall.Down) {
+                        val snippet = text.trim().replace('\n', ' ').take(160)
+                        wall.copy(
+                            detail = if (snippet.isEmpty()) "HTTP ${resp.code}" else "HTTP ${resp.code}: $snippet",
+                        )
+                    } else {
+                        wall
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            Wall.Down(0, causeDetail(t))
+        }
+    }
+
+    /** Keyless endpoints must never receive an Authorization header. */
+    private fun Request.Builder.applyAuth(config: ProviderConfig, apiKey: String): Request.Builder {
+        if (shouldAuthorize(config.baseUrl, apiKey)) {
+            header("Authorization", "Bearer ${apiKey.trim()}")
+        }
+        return this
     }
 
     override fun send(
@@ -96,7 +149,7 @@ class OpenAiCompatAdapter(
 
         val request = Request.Builder()
             .url(config.endpoint("/chat/completions"))
-            .header("Authorization", "Bearer $apiKey")
+            .applyAuth(config, apiKey)
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream")
             .post(payload.toRequestBody(JSON_MEDIA))
@@ -212,5 +265,23 @@ class OpenAiCompatAdapter(
 
         /** Conservative window for a user-typed model id (BLUEPRINT §12.2). */
         const val CUSTOM_MODEL_CONTEXT_WINDOW = 128_000
+
+        /** Only send a bearer token to non-free endpoints with a non-blank key. */
+        fun shouldAuthorize(baseUrl: String, apiKey: String): Boolean =
+            !FreeModels.isFreeBase(baseUrl) && apiKey.isNotBlank()
+
+        /** Curated model list for an endpoint: built-in free catalog or a BYOK preset. */
+        fun curatedModelsFor(baseUrl: String): List<ModelInfo> {
+            if (FreeModels.isFreeBase(baseUrl)) return FreeModels.all
+            val clean = baseUrl.trim().trimEnd('/')
+            return PRESETS.values.firstOrNull { it.first.trimEnd('/') == clean }?.second.orEmpty()
+        }
+
+        /** Context window from the free catalog, a curated preset, or the conservative custom default. */
+        fun contextWindowFor(baseUrl: String, modelId: String): Int {
+            if (FreeModels.isFreeBase(baseUrl)) return FreeModels.contextWindow(modelId)
+            return curatedModelsFor(baseUrl).firstOrNull { it.id == modelId.trim() }?.contextWindow
+                ?: CUSTOM_MODEL_CONTEXT_WINDOW
+        }
     }
 }

@@ -10,6 +10,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class OpenAiCompatAdapterTest {
 
@@ -116,5 +117,46 @@ class OpenAiCompatAdapterTest {
         val ok = adapter.probe(config, "key")
         assertEquals(true, ok)
         assertEquals("/v1/models", server.takeRequest().path)
+    }
+
+    @Test fun `blank key omits Authorization on send`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n"),
+        )
+        val events = adapter.send(config, "   ", hello).toList()
+        assertEquals(listOf(ProviderEvent.Delta("ok"), ProviderEvent.Done), events)
+        val sent = server.takeRequest()
+        assertEquals("/v1/chat/completions", sent.path)
+        assertNull(sent.getHeader("Authorization"))
+    }
+
+    @Test fun `prove posts a one-token completion and classifies quota walls`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(429)
+                .setHeader("Retry-After", "45")
+                .setBody("""{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached."}}"""),
+        )
+        val wall = adapter.prove(config, "")
+        assertEquals(Wall.Clock(45_000L), wall)
+        val sent = server.takeRequest()
+        assertEquals("POST", sent.method)
+        assertEquals("/v1/chat/completions", sent.path)
+        assertNull(sent.getHeader("Authorization"))
+    }
+
+    @Test fun `prove succeeds on any 2xx`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"choices":[]}"""))
+        assertNull(adapter.prove(config, "key"))
+        assertEquals("Bearer key", server.takeRequest().getHeader("Authorization"))
+    }
+
+    @Test fun `free endpoint never receives a key`() {
+        assertEquals(false, OpenAiCompatAdapter.shouldAuthorize(FreeModels.BASE_URL, "sk-test"))
+        assertEquals(false, OpenAiCompatAdapter.shouldAuthorize(FreeModels.BASE_URL + "/", "sk-test"))
+        assertEquals(false, OpenAiCompatAdapter.shouldAuthorize("https://api.openai.com/v1", " "))
+        assertEquals(true, OpenAiCompatAdapter.shouldAuthorize("https://api.openai.com/v1", "sk-test"))
     }
 }

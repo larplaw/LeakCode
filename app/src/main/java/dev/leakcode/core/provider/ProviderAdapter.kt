@@ -47,6 +47,14 @@ interface ProviderAdapter {
     /** Expensive proof: a real 1-token completion. */
     suspend fun verify(config: ProviderConfig, apiKey: String): Boolean
 
+    /**
+     * Expensive proof: a real 1-token completion. Returns null when proven,
+     * otherwise the classified wall (so proof failures trigger the same
+     * rotation/hold/block decisions as a send failure).
+     */
+    suspend fun prove(config: ProviderConfig, apiKey: String): Wall? =
+        if (probe(config, apiKey) && verify(config, apiKey)) null else Wall.Down(0)
+
     /** Map a non-2xx response to a Wall. Adapters override the default where needed. */
     fun classify(status: Int, headers: Map<String, String>, body: String?): Wall
 

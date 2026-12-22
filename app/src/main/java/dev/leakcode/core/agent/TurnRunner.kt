@@ -185,10 +185,17 @@ class TurnRunner(
                     }
 
                     // R7/R8: proof only when the pool has none, and never mid-stream.
-                    if (decision.needsProof && !prove(adapter, config, key)) {
-                        engine.health.markFailure(decision.providerId, clock())
-                        decision = engine.onFailure(turn, Wall.Down(0), directory::keyOf)
-                        continue
+                    if (decision.needsProof) {
+                        val proofWall = prove(adapter, config, key)
+                        if (proofWall != null) {
+                            decision = engine.onFailure(turn, proofWall, directory::keyOf)
+                            continue
+                        }
+                        engine.health.markProven(
+                            decision.providerId,
+                            directory.keyOf(decision.providerId),
+                            clock(),
+                        )
                     }
 
                     val wall = sendOnce(adapter, config, key, history, onEvent)
@@ -269,9 +276,9 @@ class TurnRunner(
         return turn.copy(contextRatio = ratio)
     }
 
-    /** Two-stage proof: cheap probe, then a real 1-token completion. */
-    private suspend fun prove(adapter: ProviderAdapter, config: ProviderConfig, key: String): Boolean =
-        adapter.probe(config, key) && adapter.verify(config, key)
+    /** Two-stage proof: cheap probe, then a real 1-token completion; returns the wall on failure. */
+    private suspend fun prove(adapter: ProviderAdapter, config: ProviderConfig, key: String): Wall? =
+        adapter.prove(config, key)
 
     /** Streams one attempt. Returns null on success, or the wall that ended it. */
     private suspend fun sendOnce(

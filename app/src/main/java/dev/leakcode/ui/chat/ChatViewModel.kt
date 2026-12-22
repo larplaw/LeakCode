@@ -14,6 +14,7 @@ import dev.leakcode.core.agent.InMemoryTurnStore
 import dev.leakcode.core.agent.TurnEvent
 import dev.leakcode.core.agent.TurnRunner
 import dev.leakcode.core.provider.ChatMessage
+import dev.leakcode.core.provider.FreeModels
 import dev.leakcode.core.provider.OpenAiCompatAdapter
 import dev.leakcode.core.provider.ProviderConfig
 import dev.leakcode.core.provider.Role
@@ -45,7 +46,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val baseUrl: String,
         val modelId: String,
         val apiKey: String,
-    )
+    ) {
+        val isFree: Boolean get() = FreeModels.isFreeBase(baseUrl)
+        val contextWindow: Int get() = OpenAiCompatAdapter.contextWindowFor(baseUrl, modelId)
+    }
 
     /** Holiday / effect switches from Settings. Holiday mode gates every effect. */
     data class UiSettings(
@@ -127,12 +131,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var sessionId = "local-session"
 
     fun saveProvider(baseUrl: String, modelId: String, apiKey: String) {
-        val clean = ProviderForm(baseUrl.trim(), modelId.trim(), apiKey.trim())
-        _form.value = clean
+        val base = baseUrl.trim().ifEmpty { DEFAULT_BASE }
+        val free = FreeModels.isFreeBase(base)
+        val model = (if (free) FreeModels.canonical(modelId) else modelId.trim()).ifEmpty { DEFAULT_MODEL }
+        val key = if (free) "" else apiKey.trim()
+        applyForm(ProviderForm(base, model, key))
+    }
+
+    private fun applyForm(form: ProviderForm) {
+        _form.value = form
         prefs.edit()
-            .putString(KEY_BASE, clean.baseUrl)
-            .putString(KEY_MODEL, clean.modelId)
-            .putString(KEY_KEY, clean.apiKey)
+            .putString(KEY_BASE, form.baseUrl)
+            .putString(KEY_MODEL, form.modelId)
+            .putString(KEY_KEY, form.apiKey)
             .apply()
         runner = null
     }
@@ -182,14 +193,42 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _favoriteModels.value = next
     }
 
-    /** Switches the model on the current provider; the runner is rebuilt on the next send. */
+    /** Switches to a model id, resolving built-in free and curated BYOK catalog entries. */
     fun setModel(modelId: String) {
         val clean = modelId.trim()
         if (clean.isEmpty()) return
-        _form.value = _form.value.copy(modelId = clean)
-        prefs.edit().putString(KEY_MODEL, clean).apply()
-        runner = null
-        _status.value = "Model set to $clean"
+        val free = FreeModels.find(clean)
+        if (free != null) {
+            selectModel(FreeModels.BASE_URL, free.id)
+            return
+        }
+        val current = _form.value
+        val currentCurated = OpenAiCompatAdapter.curatedModelsFor(current.baseUrl)
+        val currentBase = current.baseUrl
+        val resolvedBase = when {
+            currentCurated.any { it.id == clean } -> currentBase
+            else -> OpenAiCompatAdapter.PRESETS.values
+                .firstOrNull { (_, models) -> models.any { it.id == clean } }
+                ?.first
+                ?: currentBase
+        }
+        selectModel(resolvedBase, clean)
+    }
+
+    /** Selects a model and its endpoint; switches away from stale BYOK keys on endpoint changes. */
+    fun selectModel(baseUrl: String, modelId: String) {
+        val base = baseUrl.trim().ifEmpty { DEFAULT_BASE }
+        val free = FreeModels.isFreeBase(base)
+        val model = (if (free) FreeModels.canonical(modelId) else modelId.trim()).ifEmpty { DEFAULT_MODEL }
+        val old = _form.value
+        val sameBase = old.baseUrl.trimEnd('/') == base.trimEnd('/')
+        val key = when {
+            free -> ""
+            sameBase -> old.apiKey
+            else -> ""
+        }
+        applyForm(ProviderForm(base, model, key))
+        _status.value = if (free) "Free model: ${FreeModels.label(model)}" else "Model set to $model"
     }
 
     private fun loadSettings(): UiSettings = UiSettings(
@@ -225,27 +264,38 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _settings.value = _settings.value.copy(performanceMode = enabled)
     }
 
-    private fun loadForm(): ProviderForm = ProviderForm(
-        baseUrl = prefs.getString(KEY_BASE, DEFAULT_BASE) ?: DEFAULT_BASE,
-        modelId = prefs.getString(KEY_MODEL, DEFAULT_MODEL) ?: DEFAULT_MODEL,
-        apiKey = prefs.getString(KEY_KEY, "") ?: "",
-    )
+    private fun loadForm(): ProviderForm {
+        val storedBase = prefs.getString(KEY_BASE, null)
+        val storedModel = prefs.getString(KEY_MODEL, null)
+        val storedKey = prefs.getString(KEY_KEY, "") ?: ""
+        // Migrate the old OpenAI default to built-in keyless Free models.
+        val legacy = storedBase == LEGACY_DEFAULT_BASE &&
+            storedModel == LEGACY_DEFAULT_MODEL &&
+            storedKey.isBlank()
+        val base = if (storedBase == null || legacy) DEFAULT_BASE else storedBase
+        val rawModel = if (storedModel == null || legacy) DEFAULT_MODEL else storedModel
+        val free = FreeModels.isFreeBase(base)
+        val model = if (free) FreeModels.canonical(rawModel) else rawModel
+        val key = if (free) "" else storedKey
+        return ProviderForm(base, model, key)
+    }
 
     private fun runnerFor(form: ProviderForm): TurnRunner {
         runner?.let { return it }
+        val curated = OpenAiCompatAdapter.curatedModelsFor(form.baseUrl)
         val adapter = OpenAiCompatAdapter(
             id = "primary",
             defaultBaseUrl = form.baseUrl,
             client = rotator.client,
-            curatedModels = emptyList(),
+            curatedModels = curated,
         )
         val config = ProviderConfig(
             id = "primary",
             baseUrl = form.baseUrl,
             modelId = form.modelId,
-            contextWindow = OpenAiCompatAdapter.CUSTOM_MODEL_CONTEXT_WINDOW,
+            contextWindow = form.contextWindow,
             keyAlias = "primary",
-            customModel = true,
+            customModel = curated.none { it.id == form.modelId },
         )
         val directory = InMemoryProviderDirectory(
             linkedMapOf("primary" to InMemoryProviderDirectory.Entry(config, adapter, form.apiKey)),
@@ -303,11 +353,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startTurn() {
         val form = _form.value
-        if (form.apiKey.isBlank()) {
-            append(Kind.ERROR, "Add an API key in Settings first.")
-            return
-        }
-
         thinkingId = null
         val assistantId = append(Kind.ASSISTANT, "")
         _busy.value = true
@@ -454,8 +499,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
-        const val DEFAULT_BASE = "https://api.openai.com/v1"
-        const val DEFAULT_MODEL = "gpt-4o-mini"
+        const val DEFAULT_BASE = FreeModels.BASE_URL
+        const val DEFAULT_MODEL = FreeModels.DEFAULT_MODEL
+        private const val LEGACY_DEFAULT_BASE = "https://api.openai.com/v1"
+        private const val LEGACY_DEFAULT_MODEL = "gpt-4o-mini"
         private const val KEY_BASE = "base_url"
         private const val KEY_MODEL = "model_id"
         private const val KEY_KEY = "api_key"

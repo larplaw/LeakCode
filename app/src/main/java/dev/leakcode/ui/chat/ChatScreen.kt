@@ -110,7 +110,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.leakcode.R
 import dev.leakcode.core.compact.TokenEstimator
 import dev.leakcode.core.provider.ChatMessage
-import dev.leakcode.core.provider.OpenAiCompatAdapter
 import dev.leakcode.core.provider.Role
 import dev.leakcode.ui.appVersionName
 import dev.leakcode.ui.effects.Holiday
@@ -464,7 +463,7 @@ private fun ChatContent(
             actions = {
                 TokenRing(
                     usedTokens = usedTokens,
-                    contextWindow = OpenAiCompatAdapter.CUSTOM_MODEL_CONTEXT_WINDOW,
+                    contextWindow = form.contextWindow,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
                 IconButton(

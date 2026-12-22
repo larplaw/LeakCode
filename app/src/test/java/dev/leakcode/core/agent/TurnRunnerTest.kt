@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class TurnRunnerTest {
 
-    private class FakeAdapter(
+    private open class FakeAdapter(
         override val id: String,
         private val script: (Int) -> List<ProviderEvent>,
     ) : ProviderAdapter {
@@ -200,5 +200,64 @@ class TurnRunnerTest {
 
         assertEquals(HealthState.PROVEN, f.pool.healthOf("a").state)
         assertEquals(1, f.store.clocks.size + 1) // sanity: store is wired
+    }
+
+    @Test fun `proof Down fails over with a single strike and never sends on the broken provider`() = runTest {
+        val a = object : FakeAdapter("a", { _ -> ok }) {
+            override suspend fun prove(config: ProviderConfig, apiKey: String): Wall? = Wall.Down(503)
+        }
+        val b = FakeAdapter("b") { _ -> ok }
+        val entries = linkedMapOf(
+            "a" to InMemoryProviderDirectory.Entry(providerConfig("a"), a, "key-a"),
+            "b" to InMemoryProviderDirectory.Entry(providerConfig("b"), b, "key-b"),
+        )
+        val store = InMemoryTurnStore()
+        val pool = HealthPool()
+        val runner = TurnRunner(
+            engine = RecoveryEngine(pool, clock = { testScheduler.currentTime }, recordClock = store::recordClock),
+            directory = InMemoryProviderDirectory(entries),
+            store = store,
+            scope = this,
+            clock = { testScheduler.currentTime },
+        )
+        val events = mutableListOf<TurnEvent>()
+        runner.send("s1", hello) { events += it }.join()
+
+        assertEquals(0, a.calls)
+        assertEquals(0, a.probes + a.verifies)
+        assertEquals(1, pool.healthOf("a").strikes)
+        assertEquals(listOf(TurnEvent.Failover("a", "b"), TurnEvent.TextDelta("hi"), TurnEvent.Finished("b")), events)
+    }
+
+    @Test fun `proof Clock records the wall and holds before retrying proof`() = runTest {
+        var first = true
+        val a = object : FakeAdapter("a", { _ -> ok }) {
+            override suspend fun prove(config: ProviderConfig, apiKey: String): Wall? {
+                if (first) {
+                    first = false
+                    return Wall.Clock(120_000L)
+                }
+                return null
+            }
+        }
+        val store = InMemoryTurnStore()
+        val pool = HealthPool()
+        val entries = linkedMapOf("a" to InMemoryProviderDirectory.Entry(providerConfig("a"), a, "key-a"))
+        val runner = TurnRunner(
+            engine = RecoveryEngine(pool, clock = { testScheduler.currentTime }, recordClock = store::recordClock),
+            directory = InMemoryProviderDirectory(entries),
+            store = store,
+            scope = this,
+            clock = { testScheduler.currentTime },
+        )
+        val events = mutableListOf<TurnEvent>()
+        runner.send("s1", hello) { events += it }.join()
+
+        assertEquals(1, store.clocks.size)
+        assertEquals("a", store.clocks.single().providerId)
+        assertTrue(events.any { it is TurnEvent.Held && it.providerId == "a" })
+        assertEquals(TurnEvent.Finished("a"), events.last())
+        assertEquals(1, a.calls)
+        assertTrue(testScheduler.currentTime >= 120_000L)
     }
 }
