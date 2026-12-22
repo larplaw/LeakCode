@@ -5,6 +5,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// Release signing comes from CI secrets or local environment variables. Never
+// commit a keystore. Without these variables assembleRelease produces an
+// unsigned APK.
+val releaseStoreFile: String? = System.getenv("LEAKCODE_RELEASE_STORE_FILE")
+val releaseStorePassword: String? = System.getenv("LEAKCODE_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias: String? = System.getenv("LEAKCODE_RELEASE_KEY_ALIAS")
+val releaseKeyPassword: String? = System.getenv("LEAKCODE_RELEASE_KEY_PASSWORD")
+val hasReleaseSigning: Boolean = releaseStoreFile != null && releaseStoreFile.isNotBlank()
+
 android {
     namespace = "dev.leakcode"
     compileSdk = 35
@@ -14,7 +23,18 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "1.0.0"
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning && releaseStoreFile != null) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -25,6 +45,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
