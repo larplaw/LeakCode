@@ -18,6 +18,10 @@ val BrandSnow = Color(0xFFEEF3F8)
 val BrandBlack = Color(0xFF0A0A0A)
 val BrandWhite = Color(0xFFFFFFFF)
 
+// Readable-on-dark variants of the pine/berry accents for diff text.
+val PineBright = Color(0xFF63B58A)
+val BerryBright = Color(0xFFE8757C)
+
 // Kept for existing callers; maps to the brighter grey used for body copy.
 val BrandGrey = Color(0xFFC9D0D8)
 

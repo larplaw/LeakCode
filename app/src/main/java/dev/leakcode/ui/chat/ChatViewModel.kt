@@ -228,9 +228,27 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var lastPrompt: String? = null
+
     fun send(raw: String) {
         val text = raw.trim()
         if (text.isEmpty() || _busy.value) return
+        lastPrompt = text
+        append(Kind.USER, text)
+        startTurn()
+    }
+
+    /** Re-sends the last prompt after an error; drops the failed error/empty reply rows. */
+    fun retry() {
+        if (_busy.value) return
+        if (lastPrompt == null) return
+        _items.value = _items.value.filterNot {
+            it.kind == Kind.ERROR || (it.kind == Kind.ASSISTANT && it.text.isBlank())
+        }
+        startTurn()
+    }
+
+    private fun startTurn() {
         val form = _form.value
         if (form.apiKey.isBlank()) {
             append(Kind.ERROR, "Add an API key in Settings first.")
@@ -238,7 +256,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         thinkingId = null
-        append(Kind.USER, text)
         val assistantId = append(Kind.ASSISTANT, "")
         _busy.value = true
         _status.value = null

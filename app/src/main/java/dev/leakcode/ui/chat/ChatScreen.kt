@@ -1,10 +1,13 @@
 package dev.leakcode.ui.chat
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
@@ -36,6 +40,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +60,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,8 +74,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -191,6 +199,14 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                         onMenu = { scope.launch { drawerState.open() } },
                         onSearch = { showSearch = true },
                         onRotate = { vm.rotateNow() },
+                        onRetry = { vm.retry() },
+                        onStarter = { prompt ->
+                            if (!busy) {
+                                input = ""
+                                if (settings.holiday) sparkleTrigger++
+                                vm.send(prompt)
+                            }
+                        },
                         onSend = {
                             val text = input
                             input = ""
@@ -274,11 +290,27 @@ private fun ChatContent(
     onMenu: () -> Unit,
     onSearch: () -> Unit,
     onRotate: () -> Unit,
+    onRetry: () -> Unit,
+    onStarter: (String) -> Unit,
     onSend: () -> Unit,
 ) {
-    LaunchedEffect(messages.size, messages.lastOrNull()?.text) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    val scope = rememberCoroutineScope()
+    val atBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount == 0 || last >= info.totalItemsCount - 1
+        }
     }
+    LaunchedEffect(messages.size, messages.lastOrNull()?.text) {
+        if (messages.isNotEmpty() && (messages.last().kind == ChatViewModel.Kind.USER || atBottom)) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    var actionItem by remember { mutableStateOf<ChatViewModel.Item?>(null) }
 
     val estimator = remember { TokenEstimator() }
     val usedTokens = remember(messages) {
@@ -386,13 +418,31 @@ private fun ChatContent(
                                 color = MaterialTheme.colorScheme.onBackground,
                                 style = MaterialTheme.typography.titleMedium,
                             )
+                            Spacer(Modifier.height(8.dp))
+                            STARTER_PROMPTS.forEach { prompt ->
+                                Card(
+                                    shape = MaterialTheme.shapes.medium,
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = LeakTapTarget)
+                                        .clickable(enabled = !busy) { onStarter(prompt) },
+                                ) {
+                                    Text(
+                                        prompt,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(16.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
                 items(messages, key = { it.id }) { item ->
                     when (item.kind) {
-                        ChatViewModel.Kind.USER -> Bubble(item.text, user = true)
-                        ChatViewModel.Kind.ASSISTANT -> Bubble(item.text, user = false)
+                        ChatViewModel.Kind.USER -> MessageBubble(item, onLongPress = { actionItem = item })
+                        ChatViewModel.Kind.ASSISTANT -> MessageBubble(item, onLongPress = { actionItem = item })
                         ChatViewModel.Kind.THINKING -> Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -408,13 +458,45 @@ private fun ChatContent(
                                 fontSize = 12.sp,
                             )
                         }
-                        ChatViewModel.Kind.ERROR -> Text(
-                            item.text,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                        )
+                        ChatViewModel.Kind.ERROR -> Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                        ) {
+                            Text(
+                                item.text,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = onRetry,
+                                enabled = !busy,
+                                modifier = Modifier.heightIn(min = LeakTapTarget),
+                            ) {
+                                Text("Retry", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
+                }
+            }
+            if (!atBottom && messages.isNotEmpty()) {
+                FloatingActionButton(
+                    onClick = {
+                        scope.launch {
+                            listState.animateScrollToItem(messages.lastIndex)
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ) {
+                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Jump to bottom")
                 }
             }
         }
@@ -488,6 +570,57 @@ private fun ChatContent(
                 }
             }
         }
+    }
+
+    actionItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { actionItem = null },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Message", color = MaterialTheme.colorScheme.onSurface) },
+            text = {
+                Text(
+                    item.text.ifBlank { "(empty)" },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 6,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(item.text))
+                        actionItem = null
+                    },
+                    modifier = Modifier.heightIn(min = LeakTapTarget),
+                ) {
+                    Text("Copy", color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, item.text)
+                            }
+                            context.startActivity(Intent.createChooser(send, "Share message"))
+                            actionItem = null
+                        },
+                        modifier = Modifier.heightIn(min = LeakTapTarget),
+                    ) {
+                        Text("Share", color = MaterialTheme.colorScheme.primary)
+                    }
+                    TextButton(
+                        onClick = { actionItem = null },
+                        modifier = Modifier.heightIn(min = LeakTapTarget),
+                    ) {
+                        Text("Close", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -761,29 +894,41 @@ private fun TokenRing(
     }
 }
 
+private val STARTER_PROMPTS = listOf(
+    "Review my latest change for bugs",
+    "Write a focused unit test",
+    "Explain an error I'm debugging",
+)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(text: String, user: Boolean) {
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = if (user) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
-        Card(
-            shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(
-                containerColor = if (user) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
-            ),
-            modifier = Modifier.fillMaxWidth(0.88f),
+private fun MessageBubble(
+    item: ChatViewModel.Item,
+    onLongPress: () -> Unit,
+) {
+    if (item.kind == ChatViewModel.Kind.USER) {
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.CenterEnd,
         ) {
-            Text(
-                text.ifEmpty { "…" },
-                color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(16.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.88f)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), MaterialTheme.shapes.medium)
+                    .combinedClickable(onClick = {}, onLongClick = onLongPress)
+                    .padding(16.dp),
+            ) {
+                RichMessage(item.text)
+            }
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = {}, onLongClick = onLongPress)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+        ) {
+            RichMessage(item.text, modifier = Modifier.fillMaxWidth())
         }
     }
 }
