@@ -96,9 +96,9 @@ fun SettingsScreen(
             )
         }
 
-        SettingsCard(title = "Provider") {
+        SettingsCard(title = "Models & provider") {
             Text(
-                "OpenAI-compatible endpoint. The API key stays in Android Keystore-backed encrypted preferences on this device.",
+                "Built-in Free models work with no API key. Or connect your own OpenAI-compatible endpoint; keys stay in Android Keystore-backed encrypted preferences on this device.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -130,6 +130,12 @@ fun SettingsScreen(
             )
             Text(
                 "Engine ideas (MIT): jeko, Richard-NDC, S1lent — opencode-infinite\nUX inspired by ZappCode (@urzappy)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Built-in Free models run on OpenCode's keyless inference endpoint; BYOK endpoints are optional.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

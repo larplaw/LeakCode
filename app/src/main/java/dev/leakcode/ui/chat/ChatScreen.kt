@@ -110,6 +110,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.leakcode.R
 import dev.leakcode.core.compact.TokenEstimator
 import dev.leakcode.core.provider.ChatMessage
+import dev.leakcode.core.provider.FreeModels
+import dev.leakcode.core.provider.ModelInfo
+import dev.leakcode.core.provider.OpenAiCompatAdapter
 import dev.leakcode.core.provider.Role
 import dev.leakcode.ui.appVersionName
 import dev.leakcode.ui.effects.Holiday
@@ -328,10 +331,10 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
 
     if (showModelSheet) {
         ModelSheet(
-            initial = form.modelId,
+            initial = form,
             favorites = favoriteModels,
-            onSelect = { modelId ->
-                vm.setModel(modelId)
+            onSelect = { baseUrl, modelId ->
+                vm.selectModel(baseUrl, modelId)
                 showModelSheet = false
             },
             onAddFavorite = vm::addFavoriteModel,
@@ -532,7 +535,11 @@ private fun ChatContent(
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                "LeakCode · ${form.modelId}",
+                                if (form.isFree) {
+                                    "LeakCode · ${FreeModels.label(form.modelId)} · Free, no key"
+                                } else {
+                                    "LeakCode · ${form.modelId}"
+                                },
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelMedium,
                             )
@@ -674,7 +681,8 @@ private fun ChatContent(
                         if (statusExpanded) {
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Model: ${form.modelId}",
+                                "Model: ${form.modelId} · ${form.contextWindow} tokens" +
+                                    if (form.isFree) " · Free (no key)" else "",
                                 color = MaterialTheme.colorScheme.onSurface,
                                 style = MaterialTheme.typography.labelSmall,
                             )
@@ -771,7 +779,7 @@ private fun ChatContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 InputChip(
-                    label = "Model: ${form.modelId}",
+                    label = "Model: ${if (form.isFree) FreeModels.label(form.modelId) else form.modelId}",
                     onClick = onOpenModelSheet,
                     shine = !performanceMode,
                 )
@@ -1132,16 +1140,40 @@ private fun InputChip(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ModelSheet(
-    initial: String,
+    initial: ChatViewModel.ProviderForm,
     favorites: List<String>,
-    onSelect: (String) -> Unit,
+    onSelect: (String, String) -> Unit,
     onAddFavorite: (String) -> Unit,
     onRemoveFavorite: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var custom by remember { mutableStateOf(initial) }
-    val isFavorite = favorites.any { it.equals(initial, ignoreCase = true) }
+    var query by remember { mutableStateOf("") }
+    var custom by remember { mutableStateOf(initial.modelId) }
+    val freeModels = remember(query) {
+        val q = query.trim()
+        FreeModels.all.filter {
+            q.isEmpty() || it.id.contains(q, ignoreCase = true) || it.label.contains(q, ignoreCase = true)
+        }
+    }
+    val providerGroups = remember(query) {
+        val q = query.trim()
+        OpenAiCompatAdapter.PRESETS.map { (name, preset) ->
+            ProviderGroup(
+                name = name,
+                baseUrl = preset.first,
+                models = preset.second.filter {
+                    q.isEmpty() || name.contains(q, ignoreCase = true) ||
+                        it.id.contains(q, ignoreCase = true) || it.label.contains(q, ignoreCase = true) ||
+                        preset.first.contains(q, ignoreCase = true)
+                },
+            )
+        }.filter { it.models.isNotEmpty() }
+    }
+    val favoritesShown = remember(favorites, query) {
+        val q = query.trim()
+        favorites.filter { q.isEmpty() || it.contains(q, ignoreCase = true) || FreeModels.label(it).contains(q, ignoreCase = true) }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1165,9 +1197,140 @@ private fun ModelSheet(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                "Current: $initial",
+                if (initial.isFree) {
+                    "Current: ${FreeModels.label(initial.modelId)} · Free, no API key"
+                } else {
+                    "Current: ${initial.modelId} · ${initial.baseUrl}"
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
+            )
+            GlassTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = "Search models or providers",
+                singleLine = true,
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Clear model search",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
+            )
+
+            ModelSectionHeader("Favorites")
+            if (favoritesShown.isEmpty()) {
+                Text(
+                    if (favorites.isEmpty()) "No favorites yet. Star a model to pin it here."
+                    else "No favorites match this search.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                favoritesShown.forEach { fav ->
+                    val model = FreeModels.find(fav) ?: presetModel(fav)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = LeakTapTarget)
+                            .clickable { onSelect(resolveModelBase(fav, initial.baseUrl), fav) }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Star,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                model?.label ?: fav,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                if (model != null) "${model.id} · ${formatContextWindow(model.contextWindow)}" else fav,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onRemoveFavorite(fav) },
+                            modifier = Modifier.size(LeakTapTarget),
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Remove favorite",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            ModelSectionHeader("Free · OpenCode · no API key (${freeModels.size})")
+            if (freeModels.isEmpty()) {
+                Text(
+                    "No free models match this search.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                freeModels.forEach { model ->
+                    CatalogModelRow(
+                        model = model,
+                        baseUrl = FreeModels.BASE_URL,
+                        selected = initial.isFree && initial.modelId == model.id,
+                        favorite = favorites.any { it.equals(model.id, ignoreCase = true) },
+                        onSelect = onSelect,
+                        onToggleFavorite = { id ->
+                            if (favorites.any { it.equals(id, ignoreCase = true) }) onRemoveFavorite(id) else onAddFavorite(id)
+                        },
+                    )
+                }
+            }
+
+            providerGroups.forEach { group ->
+                ModelSectionHeader("${group.name} · ${group.baseUrl}")
+                group.models.forEach { model ->
+                    CatalogModelRow(
+                        model = model,
+                        baseUrl = group.baseUrl,
+                        selected = !initial.isFree && initial.baseUrl.trimEnd('/') == group.baseUrl.trimEnd('/') &&
+                            initial.modelId == model.id,
+                        favorite = favorites.any { it.equals(model.id, ignoreCase = true) },
+                        onSelect = onSelect,
+                        onToggleFavorite = { id ->
+                            if (favorites.any { it.equals(id, ignoreCase = true) }) onRemoveFavorite(id) else onAddFavorite(id)
+                        },
+                    )
+                }
+            }
+
+            ModelSectionHeader("Custom model")
+            Text(
+                "Use any model id with the current endpoint (${initial.baseUrl}). Change the endpoint in Settings → Provider.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             GlassTextField(
                 value = custom,
@@ -1185,77 +1348,117 @@ private fun ModelSheet(
                         val m = custom.trim()
                         if (m.isNotEmpty()) {
                             onAddFavorite(m)
-                            onSelect(m)
+                            onSelect(initial.baseUrl, m)
                         }
                     },
                     enabled = custom.isNotBlank(),
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.heightIn(min = LeakTapTarget),
                 ) {
-                    Text("Use")
+                    Text("Use custom model")
                 }
                 TextButton(
                     onClick = {
-                        if (isFavorite) onRemoveFavorite(initial) else onAddFavorite(initial)
+                        if (favorites.any { it.equals(initial.modelId, ignoreCase = true) }) {
+                            onRemoveFavorite(initial.modelId)
+                        } else {
+                            onAddFavorite(initial.modelId)
+                        }
                     },
                     modifier = Modifier.heightIn(min = LeakTapTarget),
                 ) {
                     Text(
-                        if (isFavorite) "Remove favorite" else "Favorite current",
+                        if (favorites.any { it.equals(initial.modelId, ignoreCase = true) }) "Unfavorite current"
+                        else "Favorite current",
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Favorites",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            if (favorites.isEmpty()) {
-                Text(
-                    "No favorites yet. Favorite a model to pin it here.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                favorites.forEach { fav ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = LeakTapTarget)
-                            .clickable { onSelect(fav) }
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.Star,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            fav,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = { onRemoveFavorite(fav) },
-                            modifier = Modifier.size(LeakTapTarget),
-                        ) {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Remove favorite",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
+}
+
+private data class ProviderGroup(
+    val name: String,
+    val baseUrl: String,
+    val models: List<ModelInfo>,
+)
+
+@Composable
+private fun ModelSectionHeader(title: String) {
+    Spacer(Modifier.height(4.dp))
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.SemiBold,
+    )
+}
+
+@Composable
+private fun CatalogModelRow(
+    model: ModelInfo,
+    baseUrl: String,
+    selected: Boolean,
+    favorite: Boolean,
+    onSelect: (String, String) -> Unit,
+    onToggleFavorite: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = LeakTapTarget)
+            .clickable { onSelect(baseUrl, model.id) }
+            .padding(start = 8.dp, end = 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                if (selected) "${model.label} · current" else model.label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "${model.id} · ${formatContextWindow(model.contextWindow)} context",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(
+            onClick = { onToggleFavorite(model.id) },
+            modifier = Modifier.size(LeakTapTarget),
+        ) {
+            Icon(
+                Icons.Default.Star,
+                contentDescription = if (favorite) "Remove favorite" else "Add favorite",
+                tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+private fun presetModel(modelId: String): ModelInfo? =
+    OpenAiCompatAdapter.PRESETS.values.asSequence()
+        .flatMap { it.second.asSequence() }
+        .firstOrNull { it.id == modelId }
+
+private fun resolveModelBase(modelId: String, fallback: String): String {
+    if (FreeModels.find(modelId) != null) return FreeModels.BASE_URL
+    val preset = OpenAiCompatAdapter.PRESETS.values.firstOrNull { (_, models) -> models.any { it.id == modelId } }
+    return preset?.first ?: fallback
+}
+
+private fun formatContextWindow(tokens: Int): String = when {
+    tokens >= 1_000_000 -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
+    tokens >= 1_000 -> "${tokens / 1_000}k"
+    else -> "$tokens"
 }
 
 @Composable
@@ -1343,6 +1546,7 @@ private fun ProviderDialog(
     var base by remember { mutableStateOf(initial.baseUrl) }
     var model by remember { mutableStateOf(initial.modelId) }
     var key by remember { mutableStateOf(initial.apiKey) }
+    val freeMode = FreeModels.isFreeBase(base)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1351,15 +1555,78 @@ private fun ProviderDialog(
         containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("Provider", color = MaterialTheme.colorScheme.onSurface) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
-                    "OpenAI-compatible endpoint. Key is stored in Android Keystore (encrypted prefs) and never leaves the device.",
+                    if (freeMode) {
+                        "Built-in Free endpoint — no API key required. Everything works out of the box."
+                    } else {
+                        "OpenAI-compatible endpoint. The API key is optional for local servers and stays in Android Keystore-backed encrypted preferences on this device."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Text(
+                    "Presets",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = {
+                            base = FreeModels.BASE_URL
+                            model = FreeModels.DEFAULT_MODEL
+                            key = ""
+                        },
+                        modifier = Modifier.heightIn(min = LeakTapTarget),
+                    ) {
+                        Text(
+                            if (freeMode) "Free ✓" else "Free",
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    OpenAiCompatAdapter.PRESETS.forEach { (name, preset) ->
+                        val presetBase = preset.first
+                        val presetModels = preset.second
+                        val selected = !freeMode && base.trimEnd('/') == presetBase.trimEnd('/')
+                        TextButton(
+                            onClick = {
+                                val changed = base.trimEnd('/') != presetBase.trimEnd('/')
+                                base = presetBase
+                                model = presetModels.firstOrNull()?.id ?: model
+                                if (changed) key = ""
+                            },
+                            modifier = Modifier.heightIn(min = LeakTapTarget),
+                        ) {
+                            Text(
+                                if (selected) "${name.replaceFirstChar { it.uppercase() }} ✓"
+                                else name.replaceFirstChar { it.uppercase() },
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
                 GlassTextField(base, { base = it }, modifier = Modifier.fillMaxWidth(), label = "Base URL", singleLine = true)
                 GlassTextField(model, { model = it }, modifier = Modifier.fillMaxWidth(), label = "Model ID (curated or custom)", singleLine = true)
-                GlassTextField(key, { key = it }, modifier = Modifier.fillMaxWidth(), label = "API key", singleLine = true)
+                if (!freeMode) {
+                    GlassTextField(key, { key = it }, modifier = Modifier.fillMaxWidth(), label = "API key (optional for local)", singleLine = true)
+                } else {
+                    Text(
+                        "Authorization header is omitted for the built-in Free endpoint.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "Rotate exit on a metered wall",
@@ -1369,6 +1636,11 @@ private fun ProviderDialog(
                     )
                     Switch(checked = rotationOn, onCheckedChange = onRotationChange)
                 }
+                Text(
+                    "Free models are limited per exit address. Rotation replaces the exit, not your identity.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "LeakCode by @smugglingbitcoins · @larplaw\nEngine ideas (MIT): jeko, Richard-NDC, S1lent",
@@ -1378,7 +1650,10 @@ private fun ProviderDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(base, model, key) }) { Text("Save") }
+            TextButton(
+                onClick = { onSave(base, model, key) },
+                enabled = base.isNotBlank() && model.isNotBlank(),
+            ) { Text("Save") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

@@ -12,8 +12,8 @@ class HistoryCompactorTest {
 
     @Test fun `drops oldest messages and keeps newest suffix under budget`() {
         val history = listOf(
-            ChatMessage(Role.USER, "a".repeat(2_000)),
-            ChatMessage(Role.ASSISTANT, "b".repeat(2_000)),
+            ChatMessage(Role.USER, "a".repeat(4_000)),
+            ChatMessage(Role.ASSISTANT, "b".repeat(4_000)),
             ChatMessage(Role.USER, "latest prompt"),
         )
         val compacted = compactor.compact(history, contextWindow = 2_000)

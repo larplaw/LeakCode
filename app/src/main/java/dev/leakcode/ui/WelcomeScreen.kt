@@ -80,6 +80,13 @@ fun WelcomeScreen(onContinue: () -> Unit) {
                     color = MaterialTheme.colorScheme.primary,
                     textAlign = TextAlign.Center,
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Free models built in · no API key needed",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
                 Spacer(Modifier.height(36.dp))
                 Button(
                     onClick = onContinue,
