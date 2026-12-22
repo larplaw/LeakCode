@@ -406,7 +406,7 @@ failure. Steer/queue, tool cards, diff rows, and permission cards are future wor
   implemented yet.
 - No `INTERNET` traffic except to provider base URLs and the public HTTP proxy lists
   used by the exit rotator.
-- Release builds enable minification/shrinking; debug CI uploads an unsigned debug APK.
+- Release builds enable minification/shrinking and are signed in CI with the release keystore (stored as GitHub Actions secrets, never in the repo); CI publishes the signed APK to GitHub Releases.
 
 ---
 
