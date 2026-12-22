@@ -116,6 +116,9 @@ interface Rotator {
     /** Forget every spent exit (used after a manual "start fresh"). */
     fun clearBurned()
 
+    /** Drop a dead proxy route and fall back to the phone's direct connection. */
+    fun restoreDirect() {}
+
     val route: Route
 
     companion object {
@@ -148,6 +151,8 @@ class ProxyRotator(base: OkHttpClient) : Rotator {
         .build()
 
     override fun clearBurned() = burned.clear()
+
+    override fun restoreDirect() = apply(Route.DIRECT)
 
     override suspend fun currentEgress(): Egress? = traceWith(client)
 
@@ -187,7 +192,7 @@ class ProxyRotator(base: OkHttpClient) : Rotator {
                 if (egress.bucket == TraceParser.bucketKey(directIp)) continue
 
                 val candidate = Route(RouteKind.PROXY, endpoint, egress)
-                if (commit(candidate, prev)) {
+                if (commit(candidate)) {
                     return RotateResult(
                         ok = true,
                         ip = egress.ip,
@@ -200,7 +205,9 @@ class ProxyRotator(base: OkHttpClient) : Rotator {
             if (tried >= attempts) break
         }
 
-        restore(prev)
+        // The previous exit earned a wall or is dead; restore the direct path
+        // instead of leaving the app pinned to a spent/broken proxy.
+        restoreDirect()
         return RotateResult(
             ok = false,
             tried = tried,
@@ -210,22 +217,18 @@ class ProxyRotator(base: OkHttpClient) : Rotator {
 
     /**
      * Applies the route, evicts pooled connections pinned to the old exit, then
-     * proves the routed client itself reports [candidate]'s IP. Restores [prev]
-     * when the proof fails three times.
+     * proves the routed client itself reports [candidate]'s IP. Falls back to
+     * direct when the proof fails three times.
      */
-    private suspend fun commit(candidate: Route, prev: Route): Boolean {
+    private suspend fun commit(candidate: Route): Boolean {
         apply(candidate)
         val expected = candidate.egress?.ip
         for (attempt in 0 until 3) {
             if (traceWith(client)?.ip == expected) return true
             delay(if (attempt == 0) 300 else 700)
         }
-        restore(prev)
+        restoreDirect()
         return false
-    }
-
-    private fun restore(prev: Route) {
-        apply(prev)
     }
 
     private fun apply(route: Route) {

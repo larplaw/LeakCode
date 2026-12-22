@@ -339,8 +339,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun setRotationEnabled(enabled: Boolean) {
         _rotation.value = enabled
         prefs.edit().putBoolean(KEY_ROTATE, enabled).apply()
+        if (!enabled) rotator.restoreDirect()
         runner = null
-        _status.value = if (enabled) "Exit rotation on." else "Exit rotation off — Clock walls hold instead."
+        _status.value = if (enabled) {
+            "Exit rotation on."
+        } else {
+            "Exit rotation off — direct route restored; Clock walls hold instead."
+        }
     }
 
     /** Manual rotate from the header; also forgets the old spent exits' hold on the UI. */
@@ -420,6 +425,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is TurnEvent.Rotating -> _status.value = "Exit metered on ${event.providerId} — rotating exit…"
             is TurnEvent.Rotated -> _status.value = "New exit ${event.egressIp ?: "?"} — retrying ${event.providerId}"
             is TurnEvent.RotateFailed -> _status.value = "Rotation failed (${event.message}) — falling back"
+            is TurnEvent.RouteRestored ->
+                _status.value = "Proxy exit failed — back on direct connection, retrying ${event.providerId}"
             is TurnEvent.Compacting -> _status.value = "Compacting conversation…"
             is TurnEvent.Compacted ->
                 _status.value = "Compacted conversation (trimmed ${event.dropped} older messages) — retrying"

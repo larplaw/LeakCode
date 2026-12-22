@@ -12,9 +12,11 @@ import dev.leakcode.core.recovery.RecoveryConfig
 import dev.leakcode.core.recovery.RecoveryEngine
 import dev.leakcode.core.recovery.Wall
 import dev.leakcode.core.rotator.Egress
+import dev.leakcode.core.rotator.ProxyEndpoint
 import dev.leakcode.core.rotator.RotateResult
 import dev.leakcode.core.rotator.Rotator
 import dev.leakcode.core.rotator.Route
+import dev.leakcode.core.rotator.RouteKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -51,12 +53,21 @@ class RotatorTurnRunnerTest {
         }
     }
 
-    private class FakeRotator(private val succeed: Boolean) : Rotator {
+    private class FakeRotator(
+        private val succeed: Boolean,
+        initialRoute: Route = Route.DIRECT,
+    ) : Rotator {
         var calls = 0
+        var restoreDirectCalls = 0
         override val client: OkHttpClient = OkHttpClient()
-        override val route: Route = Route.DIRECT
+        override var route: Route = initialRoute
+            private set
         override suspend fun currentEgress(): Egress? = null
         override fun clearBurned() = Unit
+        override fun restoreDirect() {
+            restoreDirectCalls++
+            route = Route.DIRECT
+        }
         override suspend fun rotate(attempts: Int): RotateResult {
             calls++
             return if (succeed) {
@@ -112,6 +123,44 @@ class RotatorTurnRunnerTest {
         assertTrue(events.any { it is TurnEvent.Rotating })
         assertTrue(events.any { it is TurnEvent.Rotated && it.egressIp == "104.28.220.31" })
         assertEquals(TurnEvent.Finished("primary"), events.last())
+    }
+
+    @Test fun `dead proxy Down restores direct and retries the same provider`() = runTest {
+        val proxyRoute = Route(
+            kind = RouteKind.PROXY,
+            proxy = ProxyEndpoint("http://1.2.3.4:8080", "1.2.3.4", 8080),
+            egress = Egress("104.28.220.31", false, "MNL", "104.28.220.0/24", "104.28.0.0/16"),
+        )
+        val rotator = FakeRotator(succeed = true, initialRoute = proxyRoute)
+        val (runner, adapter) = fixture(this, rotator) { call ->
+            if (call == 1) {
+                listOf(ProviderEvent.Failed(Wall.Down(0, "proxy reset")))
+            } else {
+                listOf(ProviderEvent.Delta("hi"), ProviderEvent.Done)
+            }
+        }
+        val events = mutableListOf<TurnEvent>()
+        runner.send("s1", hello) { events += it }.join()
+
+        assertEquals(1, rotator.restoreDirectCalls)
+        assertEquals(RouteKind.DIRECT, rotator.route.kind)
+        assertEquals(2, adapter.calls)
+        assertTrue(events.any { it is TurnEvent.RouteRestored && it.providerId == "primary" })
+        assertEquals(TurnEvent.Finished("primary"), events.last())
+    }
+
+    @Test fun `direct Down is not retried on the same provider`() = runTest {
+        val rotator = FakeRotator(succeed = true)
+        val (runner, adapter) = fixture(this, rotator) { _ ->
+            listOf(ProviderEvent.Failed(Wall.Down(503)))
+        }
+        val events = mutableListOf<TurnEvent>()
+        runner.send("s1", hello) { events += it }.join()
+
+        assertEquals(0, rotator.restoreDirectCalls)
+        assertEquals(1, adapter.calls)
+        assertTrue(events.none { it is TurnEvent.RouteRestored })
+        assertTrue(events.last() is TurnEvent.Failed)
     }
 
     @Test fun `failed rotation falls back to failover or hold`() = runTest {

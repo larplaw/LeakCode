@@ -12,6 +12,7 @@ import dev.leakcode.core.recovery.RecoveryEngine
 import dev.leakcode.core.recovery.TurnState
 import dev.leakcode.core.recovery.Wall
 import dev.leakcode.core.rotator.Rotator
+import dev.leakcode.core.rotator.RouteKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -91,6 +92,8 @@ sealed interface TurnEvent {
     data class Rotating(val providerId: String) : TurnEvent
     data class Rotated(val providerId: String, val egressIp: String?, val message: String) : TurnEvent
     data class RotateFailed(val message: String) : TurnEvent
+    /** A committed proxy route died; traffic is back on direct and the same provider is retried. */
+    data class RouteRestored(val providerId: String) : TurnEvent
     data class Compacting(val sessionId: String) : TurnEvent
     data class Compacted(val dropped: Int) : TurnEvent
     data class Finished(val providerId: String) : TurnEvent
@@ -191,6 +194,10 @@ class TurnRunner(
                     if (decision.needsProof) {
                         val proofWall = prove(adapter, config, key)
                         if (proofWall != null) {
+                            if (proofWall is Wall.Down && recoverDeadProxy(decision.providerId, onEvent)) {
+                                decision = Decision.Proceed(decision.providerId, needsProof = true)
+                                continue
+                            }
                             decision = engine.onFailure(turn, proofWall, directory::keyOf)
                             continue
                         }
@@ -207,6 +214,10 @@ class TurnRunner(
                         store.clear(sessionId)
                         onEvent(TurnEvent.Finished(decision.providerId))
                         return
+                    }
+                    if (wall is Wall.Down && recoverDeadProxy(decision.providerId, onEvent)) {
+                        decision = engine.onFailoverApplied(turn, decision.providerId, directory::keyOf)
+                        continue
                     }
                     decision = engine.onFailure(turn, wall, directory::keyOf)
                 }
@@ -280,6 +291,20 @@ class TurnRunner(
         val window = directory.config(turn.activeProviderId ?: "")?.contextWindow ?: 128_000
         val ratio = estimator.estimate(history).toDouble() / window.coerceAtLeast(1)
         return turn.copy(contextRatio = ratio)
+    }
+
+    /**
+     * A proxy route that fails with a transport/5xx wall is dropped in favour
+     * of the direct connection. Returns true only when a proxy was actually
+     * active, so a direct failure still follows normal failover/failure rules
+     * and can never loop.
+     */
+    private fun recoverDeadProxy(providerId: String, onEvent: (TurnEvent) -> Unit): Boolean {
+        val r = rotator ?: return false
+        if (r.route.kind != RouteKind.PROXY) return false
+        r.restoreDirect()
+        onEvent(TurnEvent.RouteRestored(providerId))
+        return true
     }
 
     /** Two-stage proof: cheap probe, then a real 1-token completion; returns the wall on failure. */
