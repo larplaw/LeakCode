@@ -43,6 +43,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val apiKey: String,
     )
 
+    /** Holiday / effect switches from Settings. Holiday mode gates every effect. */
+    data class UiSettings(
+        val holiday: Boolean = true,
+        val snow: Boolean = true,
+        val lights: Boolean = true,
+        val sounds: Boolean = true,
+    )
+
     private val prefs = EncryptedSharedPreferences.create(
         app,
         "leakcode",
@@ -62,6 +70,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _settings = MutableStateFlow(loadSettings())
+    val settings: StateFlow<UiSettings> = _settings.asStateFlow()
+
+    /** Milliseconds from send to first streamed token of the last turn. */
+    private val _latencyMs = MutableStateFlow<Int?>(null)
+    val latencyMs: StateFlow<Int?> = _latencyMs.asStateFlow()
+    private var sendStartedAt = 0L
 
     private var nextId = 1L
     private val baseClient = OkHttpClient.Builder()
@@ -96,6 +112,33 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             .putString(KEY_KEY, clean.apiKey)
             .apply()
         runner = null
+    }
+
+    private fun loadSettings(): UiSettings = UiSettings(
+        holiday = prefs.getBoolean(KEY_HOLIDAY, true),
+        snow = prefs.getBoolean(KEY_SNOW, true),
+        lights = prefs.getBoolean(KEY_LIGHTS, true),
+        sounds = prefs.getBoolean(KEY_SOUNDS, true),
+    )
+
+    fun setHoliday(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HOLIDAY, enabled).apply()
+        _settings.value = _settings.value.copy(holiday = enabled)
+    }
+
+    fun setSnow(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SNOW, enabled).apply()
+        _settings.value = _settings.value.copy(snow = enabled)
+    }
+
+    fun setLights(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LIGHTS, enabled).apply()
+        _settings.value = _settings.value.copy(lights = enabled)
+    }
+
+    fun setSounds(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SOUNDS, enabled).apply()
+        _settings.value = _settings.value.copy(sounds = enabled)
     }
 
     private fun loadForm(): ProviderForm = ProviderForm(
@@ -168,6 +211,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val assistantId = append(Kind.ASSISTANT, "")
         _busy.value = true
         _status.value = null
+        _latencyMs.value = null
+        sendStartedAt = System.currentTimeMillis()
 
         val history = buildHistory()
         runnerFor(form).send(sessionId, history) { event -> onEvent(event, assistantId) }
@@ -184,7 +229,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun onEvent(event: TurnEvent, assistantId: Long) {
         when (event) {
-            is TurnEvent.TextDelta -> appendTo(assistantId, event.text)
+            is TurnEvent.TextDelta -> {
+                if (_latencyMs.value == null && sendStartedAt > 0L) {
+                    _latencyMs.value = (System.currentTimeMillis() - sendStartedAt).toInt().coerceAtLeast(0)
+                }
+                appendTo(assistantId, event.text)
+            }
             is TurnEvent.ThinkingDelta -> appendTo(thinkingIdFor(assistantId), event.text)
             is TurnEvent.Held -> {
                 val remaining = Classifier.formatRemaining(event.until - System.currentTimeMillis())
@@ -253,6 +303,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_MODEL = "model_id"
         private const val KEY_KEY = "api_key"
         private const val KEY_ROTATE = "rotation_enabled"
+        private const val KEY_HOLIDAY = "holiday_enabled"
+        private const val KEY_SNOW = "holiday_snow"
+        private const val KEY_LIGHTS = "holiday_lights"
+        private const val KEY_SOUNDS = "holiday_sounds"
         /** ZappCode's FREE_WALL_HOPS_MAX: two fresh-exit hops per wall, then pause. */
         private const val ROTATIONS_PER_TURN = 2
     }
