@@ -1,0 +1,204 @@
+package dev.leakcode.core.provider
+
+import dev.leakcode.core.recovery.Classifier
+import dev.leakcode.core.recovery.Wall
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+
+/**
+ * OpenAI-compatible chat-completions adapter.
+ *
+ * Works against any base URL that speaks `POST {baseUrl}/chat/completions` with
+ * SSE streaming. That is OpenRouter, Groq, Together, DeepSeek, Cerebras, and
+ * most self-hosted gateways.
+ */
+class OpenAiCompatAdapter(
+    override val id: String,
+    override val defaultBaseUrl: String,
+    private val client: OkHttpClient,
+    override val curatedModels: List<ModelInfo>,
+) : ProviderAdapter {
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    override fun classify(status: Int, headers: Map<String, String>, body: String?): Wall =
+        Classifier.classify(status, headers, body)
+
+    override suspend fun probe(config: ProviderConfig, apiKey: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url(config.endpoint("/models"))
+                .header("Authorization", "Bearer $apiKey")
+                .get()
+                .build()
+            client.newCall(request).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    override suspend fun verify(config: ProviderConfig, apiKey: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = buildJsonObject {
+                put("model", config.modelId)
+                put("max_tokens", 1)
+                put("stream", false)
+                putJsonArray("messages") {
+                    addJsonObject {
+                        put("role", "user")
+                        put("content", "ping")
+                    }
+                }
+            }.toString()
+            val request = Request.Builder()
+                .url(config.endpoint("/chat/completions"))
+                .header("Authorization", "Bearer $apiKey")
+                .header("Content-Type", "application/json")
+                .post(body.toRequestBody(JSON_MEDIA))
+                .build()
+            client.newCall(request).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    override fun send(
+        config: ProviderConfig,
+        apiKey: String,
+        messages: List<ChatMessage>,
+    ): Flow<ProviderEvent> = flow {
+        val payload = buildJsonObject {
+            put("model", config.modelId)
+            put("stream", true)
+            putJsonArray("messages") {
+                for (m in messages) {
+                    addJsonObject {
+                        put("role", m.role.wire())
+                        put("content", m.content)
+                    }
+                }
+            }
+        }.toString()
+
+        val request = Request.Builder()
+            .url(config.endpoint("/chat/completions"))
+            .header("Authorization", "Bearer $apiKey")
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream")
+            .post(payload.toRequestBody(JSON_MEDIA))
+            .build()
+
+        val response: Response = try {
+            client.newCall(request).execute()
+        } catch (t: Throwable) {
+            emit(ProviderEvent.Failed(Wall.Down(0)))
+            return@flow
+        }
+
+        response.use { resp ->
+            if (!resp.isSuccessful) {
+                val text = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+                emit(ProviderEvent.Failed(classify(resp.code, resp.headers.toMap(), text)))
+                return@flow
+            }
+
+            val source = resp.body?.source()
+            if (source == null) {
+                emit(ProviderEvent.Failed(Wall.Down(0)))
+                return@flow
+            }
+
+            var sawContent = false
+            try {
+                while (true) {
+                    val line = source.readUtf8Line() ?: break
+                    if (line.isBlank() || line.startsWith(":")) continue
+                    if (!line.startsWith("data:")) continue
+
+                    val data = line.removePrefix("data:").trim()
+                    if (data == "[DONE]") break
+
+                    val obj = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull() ?: continue
+                    val choice = obj["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: continue
+                    val delta = choice["delta"]?.jsonObject ?: continue
+
+                    delta["reasoning_content"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
+                        emit(ProviderEvent.Thinking(it))
+                    }
+                    delta["reasoning"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
+                        emit(ProviderEvent.Thinking(it))
+                    }
+                    delta["content"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
+                        sawContent = true
+                        emit(ProviderEvent.Delta(it))
+                    }
+                }
+            } catch (t: Throwable) {
+                // Stream died mid-answer: that is a dead route, recoverable elsewhere.
+                if (!sawContent) emit(ProviderEvent.Failed(Wall.Down(0)))
+                return@flow
+            }
+
+            if (!sawContent) {
+                emit(ProviderEvent.Failed(Wall.Down(0)))
+            } else {
+                emit(ProviderEvent.Done)
+            }
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun ProviderConfig.endpoint(path: String): String = baseUrl.trimEnd('/') + path
+
+    private fun Role.wire(): String = when (this) {
+        Role.SYSTEM -> "system"
+        Role.USER -> "user"
+        Role.ASSISTANT -> "assistant"
+    }
+
+    private fun okhttp3.Headers.toMap(): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (i in 0 until size) out[name(i)] = value(i)
+        return out
+    }
+
+    companion object {
+        private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+
+        /** Default curated entries; the Providers screen may extend these. */
+        val PRESETS: Map<String, Pair<String, List<ModelInfo>>> = mapOf(
+            "openrouter" to ("https://openrouter.ai/api/v1" to listOf(
+                ModelInfo("meta-llama/llama-3.3-70b-instruct:free", "Llama 3.3 70B (free)", 131_072),
+            )),
+            "groq" to ("https://api.groq.com/openai/v1" to listOf(
+                ModelInfo("llama-3.3-70b-versatile", "Llama 3.3 70B", 131_072),
+                ModelInfo("llama-3.1-8b-instant", "Llama 3.1 8B", 131_072),
+            )),
+            "deepseek" to ("https://api.deepseek.com/v1" to listOf(
+                ModelInfo("deepseek-chat", "DeepSeek Chat", 65_536),
+            )),
+            "cerebras" to ("https://api.cerebras.ai/v1" to listOf(
+                ModelInfo("llama-3.3-70b", "Llama 3.3 70B", 65_536),
+            )),
+            "together" to ("https://api.together.xyz/v1" to listOf(
+                ModelInfo("meta-llama/Llama-3.3-70B-Instruct-Turbo", "Llama 3.3 70B Turbo", 131_072),
+            )),
+        )
+
+        /** Conservative window for a user-typed model id (BLUEPRINT §12.2). */
+        const val CUSTOM_MODEL_CONTEXT_WINDOW = 128_000
+    }
+}

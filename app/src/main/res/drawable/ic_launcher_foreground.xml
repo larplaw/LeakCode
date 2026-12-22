@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vector placeholder for the supplied "L with Santa hat" logo.
+     Replaced by raster mipmaps when branding/make_assets.py is run with the
+     real source images in branding/source/. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Red L -->
+    <path
+        android:fillColor="#E8112D"
+        android:pathData="M40,36 L55,36 L55,74 L78,74 L78,89 L40,89 Z" />
+
+    <!-- Hat body -->
+    <path
+        android:fillColor="#E8112D"
+        android:pathData="M37,35 C34,22 46,11 60,14 C69,16 72,24 70,31 Z" />
+
+    <!-- Fur band -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M33,33 C42,27 62,27 73,33 C72,39 60,43 50,41 C42,40 36,38 33,33 Z" />
+
+    <!-- Pompom -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,20 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0 Z" />
+
+</vector>

@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">LeakCode</string>
+    <string name="app_credit">App by @smugglingbitcoins · @larplaw</string>
+    <string name="about_title">LeakCode</string>
+    <string name="about_tagline">Your keys. Your providers. Your agent.</string>
+    <string name="about_engine">Recovery engine: M0 boundary locked</string>
+    <string name="about_mode">Default mode: Hosted · Local is opt-in</string>
+    <string name="about_credits_header">Credits</string>
+    <string name="about_credits_body">App: @smugglingbitcoins (Discord), @larplaw (GitHub)\n\nEngine ideas (MIT): jeko, Richard-NDC, S1lent — opencode-infinite\nUX inspired by ZappCode (@urzappy)\n\nLeakCode rotates providers, never identities. It ships no keys.</string>
+</resources>

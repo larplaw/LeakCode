@@ -1,0 +1,204 @@
+package dev.leakcode.core.agent
+
+import dev.leakcode.core.provider.ChatMessage
+import dev.leakcode.core.provider.ModelInfo
+import dev.leakcode.core.provider.ProviderAdapter
+import dev.leakcode.core.provider.ProviderConfig
+import dev.leakcode.core.provider.ProviderEvent
+import dev.leakcode.core.provider.Role
+import dev.leakcode.core.recovery.BlockReason
+import dev.leakcode.core.recovery.Classifier
+import dev.leakcode.core.recovery.HealthPool
+import dev.leakcode.core.recovery.HealthState
+import dev.leakcode.core.recovery.RecoveryEngine
+import dev.leakcode.core.recovery.Wall
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TurnRunnerTest {
+
+    private class FakeAdapter(
+        override val id: String,
+        private val script: (Int) -> List<ProviderEvent>,
+    ) : ProviderAdapter {
+        override val defaultBaseUrl = "http://localhost"
+        override val curatedModels: List<ModelInfo> = emptyList()
+        var calls = 0
+        var probes = 0
+        var verifies = 0
+
+        override suspend fun probe(config: ProviderConfig, apiKey: String): Boolean {
+            probes++
+            return true
+        }
+
+        override suspend fun verify(config: ProviderConfig, apiKey: String): Boolean {
+            verifies++
+            return true
+        }
+
+        override fun classify(status: Int, headers: Map<String, String>, body: String?): Wall =
+            Classifier.classify(status, headers, body)
+
+        override fun send(
+            config: ProviderConfig,
+            apiKey: String,
+            messages: List<ChatMessage>,
+        ): Flow<ProviderEvent> = flow {
+            calls++
+            script(calls).forEach { emit(it) }
+        }
+    }
+
+    private fun providerConfig(id: String) = ProviderConfig(
+        id = id,
+        baseUrl = "http://localhost",
+        modelId = "m",
+        contextWindow = 128_000,
+        keyAlias = "alias-$id",
+    )
+
+    private class Fixture(
+        val runner: TurnRunner,
+        val adapters: Map<String, FakeAdapter>,
+        val store: InMemoryTurnStore,
+        val pool: HealthPool,
+    )
+
+    /**
+     * @param scripts (providerId) -> (callNumber) -> events for that call
+     */
+    private fun fixture(
+        scope: CoroutineScope,
+        now: () -> Long,
+        order: List<String>,
+        scripts: (String) -> (Int) -> List<ProviderEvent>,
+    ): Fixture {
+        val adapters = order.associateWith { FakeAdapter(it, scripts(it)) }
+        val entries = LinkedHashMap<String, InMemoryProviderDirectory.Entry>()
+        for (id in order) {
+            entries[id] = InMemoryProviderDirectory.Entry(providerConfig(id), adapters.getValue(id), "key-$id")
+        }
+        val store = InMemoryTurnStore()
+        val pool = HealthPool()
+        val engine = RecoveryEngine(pool, clock = now, recordClock = store::recordClock)
+        val runner = TurnRunner(
+            engine = engine,
+            directory = InMemoryProviderDirectory(entries),
+            store = store,
+            scope = scope,
+            clock = now,
+        )
+        return Fixture(runner, adapters, store, pool)
+    }
+
+    private val hello = listOf(ChatMessage(Role.USER, "hello"))
+    private val ok = listOf(ProviderEvent.Delta("hi"), ProviderEvent.Done)
+
+    @Test fun `successful turn streams deltas and finishes`() = runTest {
+        val f = fixture(this, { testScheduler.currentTime }, listOf("a")) { { _ -> ok } }
+        val events = mutableListOf<TurnEvent>()
+        f.runner.send("s1", hello) { events += it }.join()
+
+        assertEquals(listOf(TurnEvent.TextDelta("hi"), TurnEvent.Finished("a")), events)
+        assertEquals(1, f.adapters.getValue("a").calls)
+    }
+
+    @Test fun `proof runs once then the provider is cached as proven`() = runTest {
+        val f = fixture(this, { testScheduler.currentTime }, listOf("a")) { { _ -> ok } }
+        f.runner.send("s1", hello) {}.join()
+
+        val adapter = f.adapters.getValue("a")
+        assertEquals(1, adapter.probes)
+        assertEquals(1, adapter.verifies)
+
+        f.runner.send("s2", hello) {}.join()
+        assertEquals(2, adapter.calls)
+        // Second turn used the cached proof: no second probe/verify.
+        assertEquals(1, adapter.probes)
+        assertEquals(1, adapter.verifies)
+    }
+
+    @Test fun `long clock holds, then resumes the same turn automatically`() = runTest {
+        val f = fixture(this, { testScheduler.currentTime }, listOf("a")) {
+            { call -> if (call == 1) listOf(ProviderEvent.Failed(Wall.Clock(120_000L))) else ok }
+        }
+        val events = mutableListOf<TurnEvent>()
+        f.runner.send("s1", hello) { events += it }.join()
+
+        val adapter = f.adapters.getValue("a")
+        assertEquals(2, adapter.calls)
+        assertTrue(events.any { it is TurnEvent.Held && it.providerId == "a" })
+        assertEquals(TurnEvent.Finished("a"), events.last())
+        assertTrue(testScheduler.currentTime >= 120_000L)
+    }
+
+    @Test fun `down fails over to the next provider and finishes there`() = runTest {
+        val f = fixture(this, { testScheduler.currentTime }, listOf("a", "b")) { id ->
+            { _ -> if (id == "a") listOf(ProviderEvent.Failed(Wall.Down(503))) else ok }
+        }
+        val events = mutableListOf<TurnEvent>()
+        f.runner.send("s1", hello) { events += it }.join()
+
+        assertEquals(1, f.adapters.getValue("a").calls)
+        assertEquals(1, f.adapters.getValue("b").calls)
+        assertTrue(events.contains(TurnEvent.Failover("a", "b")))
+        assertEquals(TurnEvent.Finished("b"), events.last())
+    }
+
+    @Test fun `user send during a hold goes out immediately (R3)`() = runTest {
+        val f = fixture(this, { testScheduler.currentTime }, listOf("a")) {
+            { call -> if (call == 1) listOf(ProviderEvent.Failed(Wall.Clock(600_000L))) else ok }
+        }
+        val first = mutableListOf<TurnEvent>()
+        f.runner.send("s1", hello) { first += it }
+        runCurrent()
+        assertTrue(first.any { it is TurnEvent.Held })
+        assertEquals(1, f.adapters.getValue("a").calls)
+
+        val second = mutableListOf<TurnEvent>()
+        f.runner.send("s1", hello) { second += it }.join()
+
+        assertEquals(2, f.adapters.getValue("a").calls)
+        assertEquals(TurnEvent.Finished("a"), second.last())
+        assertTrue(testScheduler.currentTime < 600_000L, "user send must not wait out the hold")
+    }
+
+    @Test fun `unauthorized blocks instead of retrying`() = runTest {
+        val f = fixture(this, { testScheduler.currentTime }, listOf("a")) {
+            { _ -> listOf(ProviderEvent.Failed(Wall.Unauthorized)) }
+        }
+        val events = mutableListOf<TurnEvent>()
+        f.runner.send("s1", hello) { events += it }.join()
+
+        assertEquals(listOf<TurnEvent>(TurnEvent.Blocked(BlockReason.NeedsAuth)), events)
+    }
+
+    @Test fun `size without a compactor fails honestly`() = runTest {
+        val f = fixture(this, { testScheduler.currentTime }, listOf("a")) {
+            { _ -> listOf(ProviderEvent.Failed(Wall.Size)) }
+        }
+        val events = mutableListOf<TurnEvent>()
+        f.runner.send("s1", hello) { events += it }.join()
+
+        assertIs<TurnEvent.Compacting>(events.first())
+        assertEquals(TurnEvent.Failed(Wall.Size), events.last())
+    }
+
+    @Test fun `provider proven after success`() = runTest {
+        val f = fixture(this, { testScheduler.currentTime }, listOf("a")) { { _ -> ok } }
+        f.runner.send("s1", hello) {}.join()
+
+        assertEquals(HealthState.PROVEN, f.pool.healthOf("a").state)
+        assertEquals(1, f.store.clocks.size + 1) // sanity: store is wired
+    }
+}

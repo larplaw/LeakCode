@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Palette sampled from the supplied logo/banner (red, white, black) plus
+         the holiday accents used by the Compose theme. -->
+    <color name="brand_red">#E8112D</color>
+    <color name="brand_gold">#E5B95C</color>
+    <color name="brand_pine">#2F6B4F</color>
+    <color name="brand_berry">#C8434B</color>
+    <color name="brand_snow">#EEF3F8</color>
+    <color name="brand_black">#0A0A0A</color>
+    <color name="brand_white">#FFFFFF</color>
+    <color name="black">#0A0A0A</color>
+    <color name="ic_launcher_background">#0A0A0A</color>
+</resources>
