@@ -27,12 +27,19 @@ import dev.leakcode.core.recovery.RecoveryConfig
 import dev.leakcode.core.recovery.RecoveryEngine
 import dev.leakcode.core.recovery.Wall
 import dev.leakcode.core.rotator.ProxyRotator
+import dev.leakcode.core.session.ConversationStore
+import dev.leakcode.core.session.SessionArchive
+import dev.leakcode.core.session.StoredItem
+import dev.leakcode.core.session.StoredSession
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
@@ -43,6 +50,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val id: Long,
         val kind: Kind,
         val text: String,
+    )
+
+    data class SessionSummary(
+        val id: String,
+        val title: String,
+        val updatedAt: Long,
+        val active: Boolean,
+    )
+
+    data class SearchHit(
+        val sessionId: String,
+        val sessionTitle: String,
+        val item: Item,
     )
 
     data class ProviderForm(
@@ -75,8 +95,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
 
+    private val conversationStore = ConversationStore(File(app.filesDir, "conversations.json"))
+    private val persistence = Executors.newSingleThreadExecutor()
+
     private val _items = MutableStateFlow<List<Item>>(emptyList())
     val items: StateFlow<List<Item>> = _items.asStateFlow()
+
+    private val _sessions = MutableStateFlow<List<SessionSummary>>(emptyList())
+    val sessions: StateFlow<List<SessionSummary>> = _sessions.asStateFlow()
 
     private val _status = MutableStateFlow<String?>(null)
     val status: StateFlow<String?> = _status.asStateFlow()
@@ -131,10 +157,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     private var runner: TurnRunner? = null
-    private var sessionId = "local-session"
+    private var sessionId = ""
     private val historyCompactor = HistoryCompactor()
     private var activeJob: Job? = null
     private var activeAssistantId: Long? = null
+    private var lastPrompt: String? = null
+    private val storedSessions = mutableListOf<StoredSession>()
+
+    init {
+        restoreConversation()
+    }
 
     fun saveProvider(baseUrl: String, modelId: String, apiKey: String) {
         val base = baseUrl.trim().ifEmpty { DEFAULT_BASE }
@@ -270,6 +302,106 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _settings.value = _settings.value.copy(performanceMode = enabled)
     }
 
+    private fun restoreConversation() {
+        val archive = conversationStore.load()
+        storedSessions += archive.sessions.filter { it.id.isNotBlank() }
+        if (storedSessions.isEmpty()) {
+            val now = System.currentTimeMillis()
+            storedSessions += StoredSession(
+                id = newSessionId(),
+                title = "New chat",
+                createdAt = now,
+                updatedAt = now,
+                items = emptyList(),
+            )
+        }
+        sessionId = archive.activeId?.takeIf { id -> storedSessions.any { it.id == id } }
+            ?: storedSessions.maxByOrNull { it.updatedAt }?.id
+            ?: storedSessions.first().id
+        loadActiveIntoUi()
+        publishSessions()
+    }
+
+    private fun newSessionId(): String = "s-" + UUID.randomUUID().toString()
+
+    private fun parseKind(raw: String): Kind =
+        runCatching { Kind.valueOf(raw) }.getOrDefault(Kind.ASSISTANT)
+
+    private fun loadActiveIntoUi() {
+        val session = storedSessions.firstOrNull { it.id == sessionId } ?: return
+        val items = session.items.map { Item(it.id, parseKind(it.kind), it.text) }
+        _items.value = items
+        nextId = (items.maxOfOrNull { it.id } ?: 0L) + 1
+        lastPrompt = items.lastOrNull { it.kind == Kind.USER && it.text.isNotBlank() }?.text
+        thinkingId = null
+        synchronized(streamLock) {
+            pendingStream.clear()
+            mainHandler.removeCallbacks(flushRunnable)
+            flushScheduled = false
+        }
+    }
+
+    private fun publishSessions() {
+        _sessions.value = storedSessions
+            .sortedByDescending { it.updatedAt }
+            .map { SessionSummary(it.id, it.title, it.updatedAt, it.id == sessionId) }
+    }
+
+    private fun saveArchive() {
+        val snapshot = SessionArchive(activeId = sessionId, sessions = storedSessions.toList())
+        persistence.execute { conversationStore.save(snapshot) }
+    }
+
+    private fun trimStoredSessions() {
+        val trimmed = ConversationStore.trim(storedSessions.toList(), sessionId)
+        if (trimmed.size != storedSessions.size) {
+            storedSessions.clear()
+            storedSessions += trimmed
+        }
+    }
+
+    /**
+     * Snapshot the active transcript into [storedSessions] and queue a write.
+     * Called on the main thread at turn boundaries; only the active transcript
+     * has pending state, so no other writer can race the snapshot.
+     */
+    private fun persistCurrent() {
+        val index = storedSessions.indexOfFirst { it.id == sessionId }
+        if (index < 0) return
+        val items = _items.value
+            .filter { it.kind != Kind.THINKING && !(it.kind == Kind.ASSISTANT && it.text.isBlank()) }
+            .map { StoredItem(it.id, it.kind.name, it.text) }
+        val previous = storedSessions[index]
+        storedSessions[index] = previous.copy(
+            title = ConversationStore.titleFor(items),
+            updatedAt = System.currentTimeMillis(),
+            items = items,
+        )
+        trimStoredSessions()
+        publishSessions()
+        saveArchive()
+    }
+
+    /** Searches the live active transcript plus every saved conversation. */
+    fun searchSessions(query: String): List<SearchHit> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val hits = mutableListOf<SearchHit>()
+        storedSessions
+            .sortedByDescending { it.updatedAt }
+            .forEach { session ->
+                val items = if (session.id == sessionId) {
+                    _items.value
+                } else {
+                    session.items.map { Item(it.id, parseKind(it.kind), it.text) }
+                }
+                items
+                    .filter { it.kind != Kind.THINKING && it.text.isNotBlank() && it.text.contains(q, ignoreCase = true) }
+                    .forEach { item -> hits += SearchHit(session.id, session.title, item) }
+            }
+        return hits
+    }
+
     private fun loadForm(): ProviderForm {
         val storedBase = prefs.getString(KEY_BASE, null)
         val storedModel = prefs.getString(KEY_MODEL, null)
@@ -336,6 +468,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         thinkingId = null
+        persistCurrent()
         return compacted
     }
 
@@ -365,13 +498,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private var lastPrompt: String? = null
-
     fun send(raw: String) {
         val text = raw.trim()
         if (text.isEmpty() || _busy.value) return
         lastPrompt = text
         append(Kind.USER, text)
+        persistCurrent()
         startTurn()
     }
 
@@ -382,6 +514,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _items.value = _items.value.filterNot {
             it.kind == Kind.ERROR || (it.kind == Kind.ASSISTANT && it.text.isBlank())
         }
+        persistCurrent()
         startTurn()
     }
 
@@ -407,23 +540,105 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun stop() {
         if (!_busy.value) return
         val assistantId = activeAssistantId
+        interruptActiveTurn()
+        val hadText = assistantId != null &&
+            _items.value.any { it.id == assistantId && it.kind == Kind.ASSISTANT && it.text.isNotBlank() }
+        _status.value = "Stopped"
+        if (!hadText) {
+            append(Kind.ERROR, "Stopped before any reply.")
+        }
+        persistCurrent()
+    }
+
+    /** Cancels any active turn and starts a fresh conversation. */
+    fun newChat() {
+        if (interruptActiveTurn()) persistCurrent()
+        val now = System.currentTimeMillis()
+        val session = StoredSession(
+            id = newSessionId(),
+            title = "New chat",
+            createdAt = now,
+            updatedAt = now,
+            items = emptyList(),
+        )
+        storedSessions += session
+        sessionId = session.id
+        trimStoredSessions()
+        loadActiveIntoUi()
+        publishSessions()
+        saveArchive()
+        _status.value = null
+        _latencyMs.value = null
+    }
+
+    /** Switches to a saved conversation; cancels any in-flight turn on the old one. */
+    fun selectSession(id: String) {
+        if (id == sessionId) return
+        if (storedSessions.none { it.id == id }) return
+        if (interruptActiveTurn()) persistCurrent()
+        sessionId = id
+        loadActiveIntoUi()
+        publishSessions()
+        saveArchive()
+        _status.value = null
+        _latencyMs.value = null
+    }
+
+    /** Deletes a saved conversation; deleting the last one opens a fresh chat. */
+    fun deleteSession(id: String) {
+        if (storedSessions.none { it.id == id }) return
+        if (id == sessionId) {
+            interruptActiveTurn()
+            storedSessions.removeAll { it.id == id }
+            if (storedSessions.isEmpty()) {
+                val now = System.currentTimeMillis()
+                storedSessions += StoredSession(
+                    id = newSessionId(),
+                    title = "New chat",
+                    createdAt = now,
+                    updatedAt = now,
+                    items = emptyList(),
+                )
+            }
+            sessionId = storedSessions.maxByOrNull { it.updatedAt }!!.id
+            loadActiveIntoUi()
+            _status.value = null
+            _latencyMs.value = null
+        } else {
+            storedSessions.removeAll { it.id == id }
+        }
+        publishSessions()
+        saveArchive()
+    }
+
+    /** Clears the active transcript in place and keeps the session. */
+    fun clearCurrent() {
+        interruptActiveTurn()
+        _items.value = emptyList()
+        nextId = 1L
+        lastPrompt = null
+        _status.value = null
+        _latencyMs.value = null
+        thinkingId = null
+        persistCurrent()
+    }
+
+    /** Cancels an in-flight turn; returns true when one was actually active. */
+    private fun interruptActiveTurn(): Boolean {
+        val assistantId = activeAssistantId
+        val wasActive = _busy.value || activeJob != null || activeAssistantId != null
         activeAssistantId = null
         activeJob?.cancel()
         activeJob = null
         runner?.cancel(sessionId)
         flushStreamNow()
-        val hadText = assistantId != null &&
-            _items.value.any { it.id == assistantId && it.kind == Kind.ASSISTANT && it.text.isNotBlank() }
         _items.value = _items.value.filterNot { item ->
             item.kind == Kind.THINKING ||
                 (item.id == assistantId && item.kind == Kind.ASSISTANT && item.text.isBlank())
         }
         thinkingId = null
         _busy.value = false
-        _status.value = "Stopped"
-        if (!hadText) {
-            append(Kind.ERROR, "Stopped before any reply.")
-        }
+        return wasActive
     }
 
     private fun buildHistory(): List<ChatMessage> = _items.value
@@ -465,6 +680,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 activeJob = null
                 activeAssistantId = null
                 dropThinking()
+                persistCurrent()
             }
             is TurnEvent.Blocked -> {
                 flushStreamNow()
@@ -480,6 +696,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     BlockReason.NoProviders -> "No providers configured."
                 }
                 append(Kind.ERROR, msg)
+                persistCurrent()
             }
             is TurnEvent.Failed -> {
                 flushStreamNow()
@@ -506,6 +723,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 append(Kind.ERROR, msg)
+                persistCurrent()
             }
         }
     }
@@ -574,6 +792,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun dropThinking() {
         thinkingId = null
         _items.value = _items.value.filterNot { it.kind == Kind.THINKING }
+    }
+
+    override fun onCleared() {
+        persistence.shutdown()
+        super.onCleared()
     }
 
     companion object {

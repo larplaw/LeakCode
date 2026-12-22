@@ -157,6 +157,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val latency by vm.latencyMs.collectAsState()
     val recentSearches by vm.recentSearches.collectAsState()
     val favoriteModels by vm.favoriteModels.collectAsState()
+    val sessions by vm.sessions.collectAsState()
 
     var selectedTab by remember { mutableStateOf(AppTab.CHAT) }
     var input by remember { mutableStateOf("") }
@@ -185,10 +186,14 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
 
     if (showSearch) {
         SearchScreen(
-            messages = messages,
             recentSearches = recentSearches,
+            onSearch = vm::searchSessions,
             onAddRecent = vm::addRecentSearch,
             onClearRecent = vm::clearRecentSearches,
+            onOpenSession = { id ->
+                vm.selectSession(id)
+                selectedTab = AppTab.CHAT
+            },
             onClose = { showSearch = false },
         )
         return
@@ -201,7 +206,24 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
         drawerContent = {
             AppDrawer(
                 version = version,
+                sessions = sessions,
                 onClose = { scope.launch { drawerState.close() } },
+                onNewChat = {
+                    vm.newChat()
+                    selectedTab = AppTab.CHAT
+                    scope.launch { drawerState.close() }
+                },
+                onClearChat = {
+                    vm.clearCurrent()
+                    selectedTab = AppTab.CHAT
+                    scope.launch { drawerState.close() }
+                },
+                onSelectSession = { id ->
+                    vm.selectSession(id)
+                    selectedTab = AppTab.CHAT
+                    scope.launch { drawerState.close() }
+                },
+                onDeleteSession = vm::deleteSession,
                 onOpenChat = { selectedTab = AppTab.CHAT },
                 onOpenSettings = { selectedTab = AppTab.SETTINGS },
                 onOpenSearch = { showSearch = true },
@@ -850,12 +872,16 @@ private fun ChatContent(
 @Composable
 private fun AppDrawer(
     version: String,
+    sessions: List<ChatViewModel.SessionSummary>,
     onClose: () -> Unit,
+    onNewChat: () -> Unit,
+    onClearChat: () -> Unit,
+    onSelectSession: (String) -> Unit,
+    onDeleteSession: (String) -> Unit,
     onOpenChat: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit,
 ) {
-    val today = remember { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date()) }
     ModalDrawerSheet(
         drawerContainerColor = Color.Black,
         drawerContentColor = MaterialTheme.colorScheme.onSurface,
@@ -910,35 +936,85 @@ private fun AppDrawer(
                 modifier = Modifier.heightIn(min = LeakTapTarget),
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(start = 16.dp, end = 8.dp, top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     "Sessions",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
-                    today,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    "Current chat",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.medium)
-                        .glassBorder(cornerRadius = LeakRadius, shine = false)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                )
+                TextButton(
+                    onClick = onNewChat,
+                    modifier = Modifier.heightIn(min = LeakTapTarget),
+                ) {
+                    Text("New chat", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
             }
-            Spacer(Modifier.weight(1f))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                sessions.forEach { session ->
+                    val time = remember(session.updatedAt) {
+                        SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(session.updatedAt))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                if (session.active) MaterialTheme.colorScheme.surfaceVariant
+                                else Color.Transparent,
+                                MaterialTheme.shapes.medium,
+                            )
+                            .glassBorder(cornerRadius = LeakRadius, shine = false)
+                            .clickable { onSelectSession(session.id) }
+                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                session.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (session.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (session.active) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                if (session.active) "$time · current" else time,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            onClick = { onDeleteSession(session.id) },
+                            modifier = Modifier.heightIn(min = LeakTapTarget),
+                        ) {
+                            Text(
+                                "Delete",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = onClearChat,
+                    modifier = Modifier.heightIn(min = LeakTapTarget),
+                ) {
+                    Text("Clear current chat", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             Text(
                 "Version $version",
                 style = MaterialTheme.typography.labelSmall,

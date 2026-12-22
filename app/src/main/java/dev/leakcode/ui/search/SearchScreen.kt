@@ -44,26 +44,22 @@ import dev.leakcode.ui.theme.LeakRadius
 import dev.leakcode.ui.theme.LeakTapTarget
 
 /**
- * Full-screen in-transcript search. Only the messages currently held in memory
- * are searchable; there is no persisted session store yet.
+ * Full-screen search across the live transcript and every saved conversation.
+ * Tapping a result opens the owning session.
  */
 @Composable
 fun SearchScreen(
-    messages: List<ChatViewModel.Item>,
     recentSearches: List<String>,
+    onSearch: (String) -> List<ChatViewModel.SearchHit>,
     onAddRecent: (String) -> Unit,
     onClearRecent: () -> Unit,
+    onOpenSession: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
 
-    val results = remember(messages, query) {
-        val q = query.trim()
-        if (q.isEmpty()) {
-            emptyList()
-        } else {
-            messages.filter { it.text.isNotBlank() && it.text.contains(q, ignoreCase = true) }
-        }
+    val results: List<ChatViewModel.SearchHit> = remember(query) {
+        if (query.isBlank()) emptyList() else onSearch(query)
     }
 
     Surface(
@@ -97,17 +93,14 @@ fun SearchScreen(
                     onValueChange = { query = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
-                    placeholder = "Search conversation",
+                    placeholder = "Search conversations",
                     leadingIcon = {
                         Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
                             IconButton(
-                                onClick = {
-                                    query = ""
-                                    onAddRecent(query)
-                                },
+                                onClick = { query = "" },
                             ) {
                                 Icon(Icons.Default.Close, contentDescription = "Clear search", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -152,7 +145,7 @@ fun SearchScreen(
                     if (recentSearches.isEmpty()) {
                         item {
                             Text(
-                                "Type to search this conversation.",
+                                "Type to search all saved conversations.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -198,7 +191,8 @@ fun SearchScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    items(results, key = { it.id }) { item ->
+                    items(results, key = { "${it.sessionId}-${it.item.id}" }) { hit ->
+                        val item = hit.item
                         val label = when (item.kind) {
                             ChatViewModel.Kind.USER -> "You"
                             ChatViewModel.Kind.ASSISTANT -> "LeakCode"
@@ -210,16 +204,19 @@ fun SearchScreen(
                                 .fillMaxWidth()
                                 .clickable {
                                     onAddRecent(query)
+                                    onOpenSession(hit.sessionId)
                                     onClose()
                                 }
                                 .padding(vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                label,
+                                "$label · ${hit.sessionTitle}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 item.text,
