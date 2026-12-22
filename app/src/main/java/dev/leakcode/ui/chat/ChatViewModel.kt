@@ -79,6 +79,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     val latencyMs: StateFlow<Int?> = _latencyMs.asStateFlow()
     private var sendStartedAt = 0L
 
+    private val _welcomeSeen = MutableStateFlow(prefs.getBoolean(KEY_WELCOME, false))
+    val welcomeSeen: StateFlow<Boolean> = _welcomeSeen.asStateFlow()
+
+    private val _recentSearches = MutableStateFlow(loadRecentSearches())
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
     private var nextId = 1L
     private val baseClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -112,6 +118,31 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             .putString(KEY_KEY, clean.apiKey)
             .apply()
         runner = null
+    }
+
+    fun completeWelcome() {
+        prefs.edit().putBoolean(KEY_WELCOME, true).apply()
+        _welcomeSeen.value = true
+    }
+
+    private fun loadRecentSearches(): List<String> =
+        (prefs.getString(KEY_RECENT_SEARCHES, "") ?: "")
+            .split('\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+    fun addRecentSearch(query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        val next = (listOf(q) + _recentSearches.value.filterNot { it.equals(q, ignoreCase = true) })
+            .take(MAX_RECENT_SEARCHES)
+        prefs.edit().putString(KEY_RECENT_SEARCHES, next.joinToString("\n")).apply()
+        _recentSearches.value = next
+    }
+
+    fun clearRecentSearches() {
+        prefs.edit().remove(KEY_RECENT_SEARCHES).apply()
+        _recentSearches.value = emptyList()
     }
 
     private fun loadSettings(): UiSettings = UiSettings(
@@ -307,6 +338,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_SNOW = "holiday_snow"
         private const val KEY_LIGHTS = "holiday_lights"
         private const val KEY_SOUNDS = "holiday_sounds"
+        private const val KEY_WELCOME = "welcome_seen"
+        private const val KEY_RECENT_SEARCHES = "recent_searches"
+        private const val MAX_RECENT_SEARCHES = 8
         /** ZappCode's FREE_WALL_HOPS_MAX: two fresh-exit hops per wall, then pause. */
         private const val ROTATIONS_PER_TURN = 2
     }

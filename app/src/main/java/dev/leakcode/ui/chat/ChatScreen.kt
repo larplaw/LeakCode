@@ -1,63 +1,113 @@
 package dev.leakcode.ui.chat
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.leakcode.R
+import dev.leakcode.core.compact.TokenEstimator
+import dev.leakcode.core.provider.ChatMessage
+import dev.leakcode.core.provider.OpenAiCompatAdapter
+import dev.leakcode.core.provider.Role
+import dev.leakcode.ui.appVersionName
+import dev.leakcode.ui.effects.Holiday
 import dev.leakcode.ui.effects.SendSparkle
 import dev.leakcode.ui.effects.Snowdrift
 import dev.leakcode.ui.effects.Snowfall
 import dev.leakcode.ui.effects.StatusLight
 import dev.leakcode.ui.effects.StringLights
 import dev.leakcode.ui.effects.ThinkingLights
+import dev.leakcode.ui.search.SearchScreen
+import dev.leakcode.ui.settings.SettingsScreen
 import dev.leakcode.ui.theme.LeakTapTarget
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+private enum class AppTab(val label: String) {
+    CHAT("Chat"),
+    SETTINGS("Settings"),
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(vm: ChatViewModel = viewModel()) {
+    val welcomeSeen by vm.welcomeSeen.collectAsState()
     val messages by vm.items.collectAsState()
     val status by vm.status.collectAsState()
     val busy by vm.busy.collectAsState()
@@ -65,224 +115,127 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val rotationOn by vm.rotationEnabled.collectAsState()
     val settings by vm.settings.collectAsState()
     val latency by vm.latencyMs.collectAsState()
+    val recentSearches by vm.recentSearches.collectAsState()
 
+    var selectedTab by remember { mutableStateOf(AppTab.CHAT) }
     var input by remember { mutableStateOf("") }
-    var showSettings by remember { mutableStateOf(false) }
     var showProvider by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
     var sparkleTrigger by remember { mutableStateOf(0) }
     val listState = rememberLazyListState()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val version = remember(context) { appVersionName(context) }
 
     val snow = settings.holiday && settings.snow
     val lights = settings.holiday && settings.lights
 
-    LaunchedEffect(messages.size, messages.lastOrNull()?.text) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    BackHandler(enabled = showSearch) { showSearch = false }
+
+    if (!welcomeSeen) {
+        WelcomeGate(vm)
+        return
+    }
+
+    if (showSearch) {
+        SearchScreen(
+            messages = messages,
+            recentSearches = recentSearches,
+            onAddRecent = vm::addRecentSearch,
+            onClearRecent = vm::clearRecentSearches,
+            onClose = { showSearch = false },
+        )
+        return
     }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            Column {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        titleContentColor = MaterialTheme.colorScheme.onBackground,
-                    ),
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("L", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, fontSize = 24.sp)
-                            Spacer(Modifier.width(8.dp))
-                            Text("LeakCode", fontWeight = FontWeight.Black, fontSize = 20.sp, color = MaterialTheme.colorScheme.onBackground)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                form.modelId,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                            )
-                        }
-                    },
-                    actions = {
-                        TextButton(
-                            onClick = { vm.rotateNow() },
-                            enabled = !busy,
-                            modifier = Modifier.heightIn(min = LeakTapTarget),
-                        ) {
-                            Text("Rotate", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                        }
-                        IconButton(
-                            onClick = { showSettings = true },
-                            modifier = Modifier.size(LeakTapTarget),
-                        ) {
-                            Icon(
-                                Icons.Default.Settings,
-                                contentDescription = "Settings",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    },
-                )
-                if (lights) {
-                    StringLights(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        enabled = true,
-                    )
-                }
-            }
+        bottomBar = {
+            BottomTabBar(
+                selected = selectedTab,
+                onSelect = { selectedTab = it },
+            )
         },
-    ) { padding ->
-        Column(
+    ) { outerPadding ->
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .imePadding(),
+                .padding(outerPadding),
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                if (messages.isEmpty() && snow) {
-                    Snowfall(
-                        modifier = Modifier.matchParentSize(),
-                        enabled = true,
+            when (selectedTab) {
+                AppTab.CHAT -> ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    drawerContent = {
+                        AppDrawer(
+                            version = version,
+                            onClose = { scope.launch { drawerState.close() } },
+                            onOpenChat = { selectedTab = AppTab.CHAT },
+                            onOpenSettings = { selectedTab = AppTab.SETTINGS },
+                            onOpenSearch = { showSearch = true },
+                        )
+                    },
+                ) {
+                    ChatContent(
+                        messages = messages,
+                        status = status,
+                        busy = busy,
+                        form = form,
+                        latency = latency,
+                        snow = snow,
+                        lights = lights,
+                        input = input,
+                        onInputChange = { input = it },
+                        listState = listState,
+                        sparkleTrigger = sparkleTrigger,
+                        onMenu = { scope.launch { drawerState.open() } },
+                        onSearch = { showSearch = true },
+                        onRotate = { vm.rotateNow() },
+                        onSend = {
+                            val text = input
+                            input = ""
+                            if (settings.holiday) sparkleTrigger++
+                            vm.send(text)
+                        },
                     )
                 }
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (messages.isEmpty()) {
-                        item {
-                            Text(
-                                "Your keys. Your providers. Your agent.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                    }
-                    items(messages, key = { it.id }) { item ->
-                        when (item.kind) {
-                            ChatViewModel.Kind.USER -> Bubble(item.text, user = true)
-                            ChatViewModel.Kind.ASSISTANT -> Bubble(item.text, user = false)
-                            ChatViewModel.Kind.THINKING -> Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                            ) {
-                                if (lights) {
-                                    ThinkingLights(enabled = true)
-                                }
-                                Text(
-                                    item.text.ifBlank { "Thinking" },
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                )
+
+                AppTab.SETTINGS -> Column(modifier = Modifier.fillMaxSize()) {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            titleContentColor = MaterialTheme.colorScheme.onBackground,
+                        ),
+                        title = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("L", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, fontSize = 24.sp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("LeakCode", fontWeight = FontWeight.Black, fontSize = 20.sp)
                             }
-                            ChatViewModel.Kind.ERROR -> Text(
-                                item.text,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            val statusLine = status ?: if (busy) "Working…" else null
-            statusLine?.let { line ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
-                        if (lights) {
-                            StatusLight(latencyMs = latency, online = true, enabled = true)
-                        }
-                        Text(
-                            line,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                if (snow) {
-                    Snowdrift(
-                        modifier = Modifier.align(Alignment.TopCenter),
-                        enabled = true,
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = { showSearch = true },
+                                modifier = Modifier.size(LeakTapTarget),
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        },
                     )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        modifier = Modifier.weight(1f),
-                        shape = MaterialTheme.shapes.medium,
-                        placeholder = { Text("Message LeakCode…") },
-                        maxLines = 5,
-                    )
-                    Box(contentAlignment = Alignment.Center) {
-                        Button(
-                            onClick = {
-                                val text = input
-                                input = ""
-                                if (settings.holiday) sparkleTrigger++
-                                vm.send(text)
-                            },
-                            enabled = !busy && input.isNotBlank(),
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.heightIn(min = LeakTapTarget),
-                        ) {
-                            Text(if (busy) "…" else "Send")
-                        }
-                        SendSparkle(
-                            trigger = sparkleTrigger,
-                            modifier = Modifier.matchParentSize(),
-                            enabled = settings.holiday,
-                        )
+                    if (lights) {
+                        StringLights(modifier = Modifier.padding(horizontal = 16.dp), enabled = true)
                     }
+                    SettingsScreen(
+                        settings = settings,
+                        onHoliday = vm::setHoliday,
+                        onSnow = vm::setSnow,
+                        onLights = vm::setLights,
+                        onSounds = vm::setSounds,
+                        onOpenProvider = { showProvider = true },
+                    )
                 }
             }
         }
-    }
-
-    if (showSettings) {
-        SettingsDialog(
-            settings = settings,
-            onHoliday = vm::setHoliday,
-            onSnow = vm::setSnow,
-            onLights = vm::setLights,
-            onSounds = vm::setSounds,
-            onOpenProvider = {
-                showSettings = false
-                showProvider = true
-            },
-            onDismiss = { showSettings = false },
-        )
     }
 
     if (showProvider) {
@@ -300,69 +253,511 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
 }
 
 @Composable
-private fun SettingsDialog(
-    settings: ChatViewModel.UiSettings,
-    onHoliday: (Boolean) -> Unit,
-    onSnow: (Boolean) -> Unit,
-    onLights: (Boolean) -> Unit,
-    onSounds: (Boolean) -> Unit,
-    onOpenProvider: () -> Unit,
-    onDismiss: () -> Unit,
+private fun WelcomeGate(vm: ChatViewModel) {
+    dev.leakcode.ui.WelcomeScreen(onContinue = vm::completeWelcome)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatContent(
+    messages: List<ChatViewModel.Item>,
+    status: String?,
+    busy: Boolean,
+    form: ChatViewModel.ProviderForm,
+    latency: Int?,
+    snow: Boolean,
+    lights: Boolean,
+    input: String,
+    onInputChange: (String) -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    sparkleTrigger: Int,
+    onMenu: () -> Unit,
+    onSearch: () -> Unit,
+    onRotate: () -> Unit,
+    onSend: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("Settings", color = MaterialTheme.colorScheme.onSurface) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SettingSwitch("Holiday mode", "Snow, lights and sounds", settings.holiday, onHoliday)
-                SettingSwitch("Snow", "Snowfall and input snowdrift", settings.snow && settings.holiday, onSnow, enabled = settings.holiday)
-                SettingSwitch("Lights", "Header string lights and status lights", settings.lights && settings.holiday, onLights, enabled = settings.holiday)
-                SettingSwitch("Sounds", "Soft chimes on send and finish", settings.sounds && settings.holiday, onSounds, enabled = settings.holiday)
-                Spacer(Modifier.height(8.dp))
+    LaunchedEffect(messages.size, messages.lastOrNull()?.text) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
+
+    val estimator = remember { TokenEstimator() }
+    val usedTokens = remember(messages) {
+        estimator.estimate(
+            messages
+                .filter { it.text.isNotBlank() && (it.kind == ChatViewModel.Kind.USER || it.kind == ChatViewModel.Kind.ASSISTANT) }
+                .map {
+                    ChatMessage(
+                        role = if (it.kind == ChatViewModel.Kind.USER) Role.USER else Role.ASSISTANT,
+                        content = it.text,
+                    )
+                },
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background,
+                titleContentColor = MaterialTheme.colorScheme.onBackground,
+            ),
+            navigationIcon = {
+                IconButton(
+                    onClick = onMenu,
+                    modifier = Modifier.size(LeakTapTarget),
+                ) {
+                    Icon(Icons.Default.Menu, contentDescription = "Menu", tint = MaterialTheme.colorScheme.onBackground)
+                }
+            },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "local",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        " / ",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp,
+                    )
+                    Text("LeakCode", fontWeight = FontWeight.Black, fontSize = 18.sp, color = MaterialTheme.colorScheme.onBackground)
+                }
+            },
+            actions = {
+                TokenRing(
+                    usedTokens = usedTokens,
+                    contextWindow = OpenAiCompatAdapter.CUSTOM_MODEL_CONTEXT_WINDOW,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                IconButton(
+                    onClick = onSearch,
+                    modifier = Modifier.size(LeakTapTarget),
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.primary)
+                }
                 TextButton(
-                    onClick = onOpenProvider,
+                    onClick = onRotate,
+                    enabled = !busy,
                     modifier = Modifier.heightIn(min = LeakTapTarget),
                 ) {
-                    Text("Provider settings", color = MaterialTheme.colorScheme.primary)
+                    Text("Rotate", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
+            },
+        )
+        if (lights) {
+            StringLights(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                enabled = true,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            if (messages.isEmpty() && snow) {
+                Snowfall(
+                    modifier = Modifier.matchParentSize(),
+                    enabled = true,
+                )
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (messages.isEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "LeakCode · ${form.modelId}",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            Text(
+                                "Your keys. Your providers. Your agent.",
+                                color = MaterialTheme.colorScheme.onBackground,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                    }
+                }
+                items(messages, key = { it.id }) { item ->
+                    when (item.kind) {
+                        ChatViewModel.Kind.USER -> Bubble(item.text, user = true)
+                        ChatViewModel.Kind.ASSISTANT -> Bubble(item.text, user = false)
+                        ChatViewModel.Kind.THINKING -> Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        ) {
+                            if (lights) {
+                                ThinkingLights(enabled = true)
+                            }
+                            Text(
+                                item.text.ifBlank { "Thinking" },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        ChatViewModel.Kind.ERROR -> Text(
+                            item.text,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
+                    }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = LeakTapTarget)) {
-                Text("Done", color = MaterialTheme.colorScheme.primary)
+        }
+
+        val statusLine = status ?: if (busy) "Working…" else null
+        statusLine?.let { line ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    if (lights) {
+                        StatusLight(latencyMs = latency, online = true, enabled = true)
+                    }
+                    Text(
+                        line,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
-        },
-    )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            if (snow) {
+                Snowdrift(
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    enabled = true,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = onInputChange,
+                    modifier = Modifier.weight(1f),
+                    shape = MaterialTheme.shapes.medium,
+                    placeholder = { Text("Message LeakCode…") },
+                    maxLines = 5,
+                )
+                Box(contentAlignment = Alignment.Center) {
+                    Button(
+                        onClick = onSend,
+                        enabled = !busy && input.isNotBlank(),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.heightIn(min = LeakTapTarget),
+                    ) {
+                        Text(if (busy) "…" else "Send")
+                    }
+                    SendSparkle(
+                        trigger = sparkleTrigger,
+                        modifier = Modifier.matchParentSize(),
+                        enabled = snow || lights,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppDrawer(
+    version: String,
+    onClose: () -> Unit,
+    onOpenChat: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenSearch: () -> Unit,
+) {
+    val today = remember { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date()) }
+    ModalDrawerSheet(
+        drawerContainerColor = MaterialTheme.colorScheme.surface,
+        drawerShape = RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Image(
+                painter = painterResource(R.drawable.banner),
+                contentDescription = "LeakCode banner",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(2.4f),
+            )
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(
+                    "LeakCode",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Black,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    "App by @smugglingbitcoins · @larplaw",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            NavigationDrawerItem(
+                label = { Text("Chat") },
+                selected = false,
+                onClick = {
+                    onOpenChat()
+                    onClose()
+                },
+                icon = { Icon(Icons.Default.Send, contentDescription = null) },
+                modifier = Modifier.heightIn(min = LeakTapTarget),
+            )
+            NavigationDrawerItem(
+                label = { Text("Search") },
+                selected = false,
+                onClick = {
+                    onOpenSearch()
+                    onClose()
+                },
+                icon = { Icon(Icons.Default.Search, contentDescription = null) },
+                modifier = Modifier.heightIn(min = LeakTapTarget),
+            )
+            NavigationDrawerItem(
+                label = { Text("Settings") },
+                selected = false,
+                onClick = {
+                    onOpenSettings()
+                    onClose()
+                },
+                icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                modifier = Modifier.heightIn(min = LeakTapTarget),
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Sessions",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    today,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "Current chat",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), MaterialTheme.shapes.medium)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+                Text(
+                    "Saved sessions, pinning and swipe-to-delete are not wired yet — sessions are in-memory only.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                "Version $version",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+    }
 }
 
 @Composable
-private fun SettingSwitch(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onChange: (Boolean) -> Unit,
-    enabled: Boolean = true,
+private fun BottomTabBar(
+    selected: AppTab,
+    onSelect: (AppTab) -> Unit,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth(),
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 8.dp,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-            )
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(64.dp),
+        ) {
+            listOf(AppTab.CHAT, AppTab.SETTINGS).forEach { tab ->
+                val active = tab == selected
+                val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { onSelect(tab) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(64.dp)
+                                .height(32.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (active) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                            RoundedCornerShape(50),
+                                        ),
+                                )
+                            }
+                            Icon(
+                                imageVector = if (tab == AppTab.CHAT) Icons.Default.Send else Icons.Default.Settings,
+                                contentDescription = tab.label,
+                                tint = tint,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            if (active) {
+                                OrnamentBadge(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 2.dp, end = 8.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            tab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tint,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    }
+                    if (active) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .width(24.dp)
+                                .height(2.dp)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                    }
+                }
+            }
         }
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
+}
+
+@Composable
+private fun OrnamentBadge(modifier: Modifier = Modifier) {
+    Canvas(modifier.size(10.dp)) {
+        val c = Offset(size.width / 2f, size.height / 2f)
+        val r = size.minDimension / 2f
+        val star = Path().apply {
+            moveTo(c.x, c.y - r)
+            quadraticBezierTo(c.x, c.y, c.x + r, c.y)
+            quadraticBezierTo(c.x, c.y, c.x, c.y + r)
+            quadraticBezierTo(c.x, c.y, c.x - r, c.y)
+            quadraticBezierTo(c.x, c.y, c.x, c.y - r)
+            close()
+        }
+        drawPath(star, Holiday.Gold)
+    }
+}
+
+/** Wreath-style context ring: estimated transcript tokens / model window. */
+@Composable
+private fun TokenRing(
+    usedTokens: Int,
+    contextWindow: Int,
+    modifier: Modifier = Modifier,
+) {
+    val fraction = if (contextWindow <= 0) 0f else (usedTokens.toFloat() / contextWindow).coerceIn(0f, 1f)
+    val color = when {
+        fraction > 0.85f -> MaterialTheme.colorScheme.tertiary
+        fraction > 0.6f -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.secondary
+    }
+    val track = MaterialTheme.colorScheme.outlineVariant
+    Box(
+        modifier = modifier.size(36.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val stroke = 2.dp.toPx()
+            val d = size.minDimension
+            val inset = stroke * 2.5f
+            drawArc(
+                color = track,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = androidx.compose.ui.geometry.Size(d - inset * 2, d - inset * 2),
+                style = Stroke(stroke),
+            )
+            drawArc(
+                color = color,
+                startAngle = -90f,
+                sweepAngle = 360f * fraction,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = androidx.compose.ui.geometry.Size(d - inset * 2, d - inset * 2),
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+            // wreath leaves around the ring
+            val center = Offset(d / 2f, d / 2f)
+            val leafR = d / 2f - stroke * 0.5f
+            repeat(12) { i ->
+                val a = (i * 30f) * PI.toFloat() / 180f
+                drawCircle(
+                    color = Holiday.Pine.copy(alpha = if (i / 12f <= fraction) 1f else 0.45f),
+                    radius = 1.2.dp.toPx(),
+                    center = Offset(center.x + cos(a) * leafR, center.y + sin(a) * leafR),
+                )
+            }
+        }
+        Text(
+            "${(fraction * 100).toInt()}%",
+            fontSize = 8.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -427,7 +822,7 @@ private fun ProviderDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    androidx.compose.material3.Switch(checked = rotationOn, onCheckedChange = onRotationChange)
+                    Switch(checked = rotationOn, onCheckedChange = onRotationChange)
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
