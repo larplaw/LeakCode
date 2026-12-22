@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -47,7 +48,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
@@ -65,8 +65,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -77,6 +75,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -124,7 +123,12 @@ import dev.leakcode.ui.effects.StringLights
 import dev.leakcode.ui.effects.ThinkingLights
 import dev.leakcode.ui.search.SearchScreen
 import dev.leakcode.ui.settings.SettingsScreen
+import dev.leakcode.ui.theme.GlassTextField
+import dev.leakcode.ui.theme.LeakIcons
+import dev.leakcode.ui.theme.LeakRadius
 import dev.leakcode.ui.theme.LeakTapTarget
+import dev.leakcode.ui.theme.LocalPerformanceMode
+import dev.leakcode.ui.theme.glassBorder
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -188,8 +192,23 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
         return
     }
 
+    CompositionLocalProvider(LocalPerformanceMode provides settings.performanceMode) {
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = selectedTab == AppTab.CHAT,
+        drawerContent = {
+            AppDrawer(
+                version = version,
+                onClose = { scope.launch { drawerState.close() } },
+                onOpenChat = { selectedTab = AppTab.CHAT },
+                onOpenSettings = { selectedTab = AppTab.SETTINGS },
+                onOpenSearch = { showSearch = true },
+            )
+        },
+    ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (!imeVisible) {
                 BottomTabBar(
@@ -208,18 +227,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                 .padding(outerPadding),
         ) {
             when (selectedTab) {
-                AppTab.CHAT -> ModalNavigationDrawer(
-                    drawerState = drawerState,
-                    drawerContent = {
-                        AppDrawer(
-                            version = version,
-                            onClose = { scope.launch { drawerState.close() } },
-                            onOpenChat = { selectedTab = AppTab.CHAT },
-                            onOpenSettings = { selectedTab = AppTab.SETTINGS },
-                            onOpenSearch = { showSearch = true },
-                        )
-                    },
-                ) {
+                AppTab.CHAT -> {
                     ChatContent(
                         messages = messages,
                         status = status,
@@ -302,6 +310,8 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                 }
             }
         }
+    }
+    }
     }
 
     if (showProvider) {
@@ -482,7 +492,8 @@ private fun ChatContent(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .glassBorder(cornerRadius = LeakRadius, shine = !performanceMode),
                 shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
             ) {
@@ -533,6 +544,7 @@ private fun ChatContent(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = LeakTapTarget)
+                                        .glassBorder(cornerRadius = LeakRadius, shine = !performanceMode)
                                         .clickable(enabled = !busy) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             chime(ToneGenerator.TONE_PROP_BEEP)
@@ -628,6 +640,7 @@ private fun ChatContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
+                        .glassBorder(cornerRadius = LeakRadius, shine = !performanceMode)
                         .clickable { statusExpanded = !statusExpanded },
                     shape = MaterialTheme.shapes.medium,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -696,6 +709,62 @@ private fun ChatContent(
         ) {
             Row(
                 modifier = Modifier
+                    .fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    GlassTextField(
+                        value = input,
+                        onValueChange = onInputChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = "Spill it…",
+                        maxLines = 5,
+                    )
+                    if (snow) {
+                        Snowdrift(
+                            modifier = Modifier.matchParentSize(),
+                            enabled = true,
+                        )
+                    }
+                }
+                Box(contentAlignment = Alignment.Center) {
+                    Button(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            chime(ToneGenerator.TONE_PROP_BEEP)
+                            onSend()
+                        },
+                        enabled = !busy && input.isNotBlank(),
+                        shape = MaterialTheme.shapes.medium,
+                        contentPadding = PaddingValues(0.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        modifier = Modifier
+                            .size(LeakTapTarget)
+                            .glassBorder(cornerRadius = LeakRadius, shine = !performanceMode),
+                    ) {
+                        if (busy) {
+                            Text("…", fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Icon(
+                                imageVector = LeakIcons.SendArrow,
+                                contentDescription = "Send",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    SendSparkle(
+                        trigger = sparkleTrigger,
+                        modifier = Modifier.matchParentSize(),
+                        enabled = holiday && !performanceMode,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -704,60 +773,8 @@ private fun ChatContent(
                 InputChip(
                     label = "Model: ${form.modelId}",
                     onClick = onOpenModelSheet,
+                    shine = !performanceMode,
                 )
-            }
-            Box(modifier = Modifier.fillMaxWidth()) {
-                if (snow) {
-                    Snowdrift(
-                        modifier = Modifier.align(Alignment.TopCenter),
-                        enabled = true,
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = onInputChange,
-                        modifier = Modifier.weight(1f),
-                        shape = MaterialTheme.shapes.medium,
-                        placeholder = { Text("Spill it…") },
-                        maxLines = 5,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            focusedLabelColor = MaterialTheme.colorScheme.primary,
-                            cursorColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                        ),
-                    )
-                    Box(contentAlignment = Alignment.Center) {
-                        Button(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                chime(ToneGenerator.TONE_PROP_BEEP)
-                                onSend()
-                            },
-                            enabled = !busy && input.isNotBlank(),
-                            shape = MaterialTheme.shapes.medium,
-                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
-                            modifier = Modifier.heightIn(min = LeakTapTarget),
-                        ) {
-                            Text(if (busy) "…" else "Send", fontWeight = FontWeight.SemiBold)
-                        }
-                        SendSparkle(
-                            trigger = sparkleTrigger,
-                            modifier = Modifier.matchParentSize(),
-                            enabled = holiday && !performanceMode,
-                        )
-                    }
-                }
             }
         }
     }
@@ -765,6 +782,7 @@ private fun ChatContent(
     actionItem?.let { item ->
         AlertDialog(
             onDismissRequest = { actionItem = null },
+            modifier = Modifier.glassBorder(cornerRadius = LeakRadius, shine = false),
             shape = MaterialTheme.shapes.extraLarge,
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Message", color = MaterialTheme.colorScheme.onSurface) },
@@ -825,8 +843,10 @@ private fun AppDrawer(
 ) {
     val today = remember { SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date()) }
     ModalDrawerSheet(
-        drawerContainerColor = MaterialTheme.colorScheme.surface,
-        drawerShape = RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp),
+        drawerContainerColor = Color.Black,
+        drawerContentColor = MaterialTheme.colorScheme.onSurface,
+        drawerShape = RoundedCornerShape(topEnd = LeakRadius, bottomEnd = LeakRadius),
+        modifier = Modifier.glassBorder(cornerRadius = LeakRadius, shine = false),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Image(
@@ -838,12 +858,6 @@ private fun AppDrawer(
                     .aspectRatio(2.4f),
             )
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text(
-                    "LeakCode",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Black,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
                 Text(
                     "App by @smugglingbitcoins · @larplaw",
                     style = MaterialTheme.typography.labelSmall,
@@ -858,7 +872,7 @@ private fun AppDrawer(
                     onOpenChat()
                     onClose()
                 },
-                icon = { Icon(Icons.Default.Send, contentDescription = null) },
+                icon = { Icon(LeakIcons.ChatBubble, contentDescription = null) },
                 modifier = Modifier.heightIn(min = LeakTapTarget),
             )
             NavigationDrawerItem(
@@ -905,13 +919,9 @@ private fun AppDrawer(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), MaterialTheme.shapes.medium)
+                        .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.medium)
+                        .glassBorder(cornerRadius = LeakRadius, shine = false)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-                Text(
-                    "Saved sessions, pinning and swipe-to-delete are not wired yet — sessions are in-memory only.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Spacer(Modifier.weight(1f))
@@ -971,7 +981,7 @@ private fun BottomTabBar(
                                 )
                             }
                             Icon(
-                                imageVector = if (tab == AppTab.CHAT) Icons.Default.Send else Icons.Default.Settings,
+                                imageVector = if (tab == AppTab.CHAT) LeakIcons.ChatBubble else Icons.Default.Settings,
                                 contentDescription = tab.label,
                                 tint = tint,
                                 modifier = Modifier.size(20.dp),
@@ -1088,11 +1098,13 @@ private fun TokenRing(
 private fun InputChip(
     label: String,
     onClick: () -> Unit,
+    shine: Boolean = true,
 ) {
     Box(
         modifier = Modifier
             .heightIn(min = LeakTapTarget)
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), MaterialTheme.shapes.medium)
+            .glassBorder(cornerRadius = LeakRadius, shine = shine)
+            .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.medium)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
@@ -1136,6 +1148,7 @@ private fun ModelSheet(
         sheetState = sheetState,
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.glassBorder(cornerRadius = LeakRadius, shine = false),
     ) {
         Column(
             modifier = Modifier
@@ -1156,13 +1169,12 @@ private fun ModelSheet(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
-            OutlinedTextField(
+            GlassTextField(
                 value = custom,
                 onValueChange = { custom = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Model ID") },
+                label = "Model ID",
                 singleLine = true,
-                shape = MaterialTheme.shapes.medium,
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1300,6 +1312,7 @@ private fun MessageBubble(
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.88f)
+                    .glassBorder(cornerRadius = LeakRadius, shine = false)
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), MaterialTheme.shapes.medium)
                     .combinedClickable(onClick = {}, onLongClick = onLongPress)
                     .padding(16.dp),
@@ -1333,6 +1346,7 @@ private fun ProviderDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.glassBorder(cornerRadius = LeakRadius, shine = false),
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("Provider", color = MaterialTheme.colorScheme.onSurface) },
@@ -1343,9 +1357,9 @@ private fun ProviderDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedTextField(base, { base = it }, label = { Text("Base URL") }, singleLine = true, shape = MaterialTheme.shapes.medium)
-                OutlinedTextField(model, { model = it }, label = { Text("Model ID (curated or custom)") }, singleLine = true, shape = MaterialTheme.shapes.medium)
-                OutlinedTextField(key, { key = it }, label = { Text("API key") }, singleLine = true, shape = MaterialTheme.shapes.medium)
+                GlassTextField(base, { base = it }, modifier = Modifier.fillMaxWidth(), label = "Base URL", singleLine = true)
+                GlassTextField(model, { model = it }, modifier = Modifier.fillMaxWidth(), label = "Model ID (curated or custom)", singleLine = true)
+                GlassTextField(key, { key = it }, modifier = Modifier.fillMaxWidth(), label = "API key", singleLine = true)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "Rotate exit on a metered wall",

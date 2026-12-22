@@ -23,7 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.leakcode.ui.chat.ChatViewModel
+import dev.leakcode.ui.theme.LeakRadius
 import dev.leakcode.ui.theme.LeakTapTarget
+import dev.leakcode.ui.theme.glassBorder
 
 /** The Settings tab: holiday switches, provider entry point, credits. */
 @Composable
@@ -147,7 +149,9 @@ private fun SettingsCard(
     content: @Composable () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassBorder(cornerRadius = LeakRadius, shine = false),
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {

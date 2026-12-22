@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +39,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.leakcode.ui.chat.ChatViewModel
+import dev.leakcode.ui.theme.GlassTextField
+import dev.leakcode.ui.theme.LeakRadius
 import dev.leakcode.ui.theme.LeakTapTarget
 
 /**
@@ -91,13 +92,12 @@ fun SearchScreen(
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
-                OutlinedTextField(
+                GlassTextField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
-                    shape = MaterialTheme.shapes.medium,
-                    placeholder = { Text("Search conversation") },
+                    placeholder = "Search conversation",
                     leadingIcon = {
                         Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     },
