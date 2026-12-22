@@ -77,10 +77,14 @@ class InMemoryProviderDirectory(
 /** Implemented by `HistoryCompactor` wiring; a request that cannot compact fails honestly. */
 fun interface Compactor {
     /** Returns the reduced history to retry with, or null when compaction is impossible. */
-    suspend fun compact(sessionId: String, history: List<ChatMessage>): List<ChatMessage>?
+    suspend fun compact(
+        sessionId: String,
+        history: List<ChatMessage>,
+        contextWindow: Int,
+    ): List<ChatMessage>?
 
     companion object {
-        val Noop = Compactor { _, _ -> null }
+        val Noop = Compactor { _, _, _ -> null }
     }
 }
 
@@ -233,7 +237,8 @@ class TurnRunner(
 
                 is Decision.CompactThenRetry -> {
                     onEvent(TurnEvent.Compacting(sessionId))
-                    val compacted = compactor.compact(sessionId, activeHistory)
+                    val window = directory.config(turn.activeProviderId ?: "")?.contextWindow ?: 128_000
+                    val compacted = compactor.compact(sessionId, activeHistory, window)
                     if (compacted.isNullOrEmpty() || compacted.size >= activeHistory.size) {
                         onEvent(TurnEvent.Failed(Wall.Size))
                         return

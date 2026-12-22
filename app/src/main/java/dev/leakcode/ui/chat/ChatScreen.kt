@@ -158,6 +158,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val recentSearches by vm.recentSearches.collectAsState()
     val favoriteModels by vm.favoriteModels.collectAsState()
     val sessions by vm.sessions.collectAsState()
+    val providers by vm.providers.collectAsState()
 
     var selectedTab by remember { mutableStateOf(AppTab.CHAT) }
     var input by remember { mutableStateOf("") }
@@ -325,12 +326,17 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                     }
                     SettingsScreen(
                         settings = settings,
+                        providers = providers,
                         onHoliday = vm::setHoliday,
                         onSnow = vm::setSnow,
                         onLights = vm::setLights,
                         onSounds = vm::setSounds,
                         onPerformance = vm::setPerformanceMode,
                         onOpenProvider = { showProvider = true },
+                        onAddProvider = vm::addProvider,
+                        onUpdateProvider = vm::updateProvider,
+                        onRemoveProvider = vm::removeProvider,
+                        onMoveProvider = vm::moveProvider,
                     )
                 }
             }
@@ -341,11 +347,17 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
 
     if (showProvider) {
         ProviderDialog(
-            initial = form,
-            onDismiss = { showProvider = false },
+            title = "Primary provider",
+            initialName = providers.firstOrNull()?.name ?: "Free",
+            initialBaseUrl = form.baseUrl,
+            initialModelId = form.modelId,
+            initialApiKey = form.apiKey,
+            showName = false,
             rotationOn = rotationOn,
             onRotationChange = { vm.setRotationEnabled(it) },
-            onSave = { base, model, key ->
+            showCredits = true,
+            onDismiss = { showProvider = false },
+            onSave = { _, base, model, key ->
                 vm.saveProvider(base, model, key)
                 showProvider = false
             },
@@ -1410,7 +1422,7 @@ private fun ModelSheet(
 
             ModelSectionHeader("Custom model")
             Text(
-                "Use any model id with the current endpoint (${initial.baseUrl}). Change the endpoint in Settings → Provider.",
+                "Use any model id with the current endpoint (${initial.baseUrl}). Change the endpoint, API key, or failover order in Settings → Models & provider.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1615,130 +1627,4 @@ private fun MessageBubble(
             RichMessage(item.text, modifier = Modifier.fillMaxWidth())
         }
     }
-}
-
-@Composable
-private fun ProviderDialog(
-    initial: ChatViewModel.ProviderForm,
-    rotationOn: Boolean,
-    onRotationChange: (Boolean) -> Unit,
-    onDismiss: () -> Unit,
-    onSave: (String, String, String) -> Unit,
-) {
-    var base by remember { mutableStateOf(initial.baseUrl) }
-    var model by remember { mutableStateOf(initial.modelId) }
-    var key by remember { mutableStateOf(initial.apiKey) }
-    val freeMode = FreeModels.isFreeBase(base)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.glassBorder(cornerRadius = LeakRadius, shine = false),
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("Provider", color = MaterialTheme.colorScheme.onSurface) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    if (freeMode) {
-                        "Built-in Free endpoint — no API key required. Everything works out of the box."
-                    } else {
-                        "OpenAI-compatible endpoint. The API key is optional for local servers and stays in Android Keystore-backed encrypted preferences on this device."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    "Presets",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        onClick = {
-                            base = FreeModels.BASE_URL
-                            model = FreeModels.DEFAULT_MODEL
-                            key = ""
-                        },
-                        modifier = Modifier.heightIn(min = LeakTapTarget),
-                    ) {
-                        Text(
-                            if (freeMode) "Free ✓" else "Free",
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    OpenAiCompatAdapter.PRESETS.forEach { (name, preset) ->
-                        val presetBase = preset.first
-                        val presetModels = preset.second
-                        val selected = !freeMode && base.trimEnd('/') == presetBase.trimEnd('/')
-                        TextButton(
-                            onClick = {
-                                val changed = base.trimEnd('/') != presetBase.trimEnd('/')
-                                base = presetBase
-                                model = presetModels.firstOrNull()?.id ?: model
-                                if (changed) key = ""
-                            },
-                            modifier = Modifier.heightIn(min = LeakTapTarget),
-                        ) {
-                            Text(
-                                if (selected) "${name.replaceFirstChar { it.uppercase() }} ✓"
-                                else name.replaceFirstChar { it.uppercase() },
-                                color = if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                GlassTextField(base, { base = it }, modifier = Modifier.fillMaxWidth(), label = "Base URL", singleLine = true)
-                GlassTextField(model, { model = it }, modifier = Modifier.fillMaxWidth(), label = "Model ID (curated or custom)", singleLine = true)
-                if (!freeMode) {
-                    GlassTextField(key, { key = it }, modifier = Modifier.fillMaxWidth(), label = "API key (optional for local)", singleLine = true)
-                } else {
-                    Text(
-                        "Authorization header is omitted for the built-in Free endpoint.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Rotate exit on a metered wall",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(checked = rotationOn, onCheckedChange = onRotationChange)
-                }
-                Text(
-                    "Free models are limited per exit address. Rotation replaces the exit, not your identity.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "LeakCode by @smugglingbitcoins · @larplaw\nEngine ideas (MIT): jeko, Richard-NDC, S1lent",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onSave(base, model, key) },
-                enabled = base.isNotBlank() && model.isNotBlank(),
-            ) { Text("Save") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
 }

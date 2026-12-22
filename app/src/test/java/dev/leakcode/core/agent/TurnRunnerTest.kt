@@ -241,11 +241,15 @@ class TurnRunnerTest {
             ChatMessage(Role.ASSISTANT, "two"),
             ChatMessage(Role.USER, "three"),
         )
+        var compactorWindow = 0
         val f = fixture(
             scope = this,
             now = { testScheduler.currentTime },
             order = listOf("a"),
-            compactor = Compactor { _, messages -> messages.takeLast(1) },
+            compactor = Compactor { _, messages, window ->
+                compactorWindow = window
+                messages.takeLast(1)
+            },
         ) { id ->
             { call -> if (call == 1) listOf(ProviderEvent.Failed(Wall.Size)) else ok }
         }
@@ -254,6 +258,8 @@ class TurnRunnerTest {
 
         assertEquals(2, f.adapters.getValue("a").calls)
         assertEquals(listOf(ChatMessage(Role.USER, "three")), f.adapters.getValue("a").lastMessages)
+        // The compactor receives the active provider's declared context window.
+        assertEquals(128_000, compactorWindow)
         assertTrue(events.any { it is TurnEvent.Compacting })
         assertEquals(TurnEvent.Compacted(2), events[events.indexOfFirst { it is TurnEvent.Compacting } + 1])
         assertEquals(TurnEvent.Finished("a"), events.last())
@@ -264,7 +270,7 @@ class TurnRunnerTest {
             scope = this,
             now = { testScheduler.currentTime },
             order = listOf("a"),
-            compactor = Compactor { _, messages -> messages },
+            compactor = Compactor { _, messages, _ -> messages },
         ) {
             { _ -> listOf(ProviderEvent.Failed(Wall.Size)) }
         }

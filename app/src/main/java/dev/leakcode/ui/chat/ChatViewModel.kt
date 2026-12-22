@@ -19,6 +19,8 @@ import dev.leakcode.core.provider.ChatMessage
 import dev.leakcode.core.provider.FreeModels
 import dev.leakcode.core.provider.OpenAiCompatAdapter
 import dev.leakcode.core.provider.ProviderConfig
+import dev.leakcode.core.provider.ProviderProfile
+import dev.leakcode.core.provider.ProviderProfiles
 import dev.leakcode.core.provider.Role
 import dev.leakcode.core.recovery.BlockReason
 import dev.leakcode.core.recovery.Classifier
@@ -107,7 +109,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val _status = MutableStateFlow<String?>(null)
     val status: StateFlow<String?> = _status.asStateFlow()
 
-    private val _form = MutableStateFlow(loadForm())
+    private val _providers = MutableStateFlow(loadProviders())
+    val providers: StateFlow<List<ProviderProfile>> = _providers.asStateFlow()
+
+    private val _form = MutableStateFlow(_providers.value.first().toForm())
     val form: StateFlow<ProviderForm> = _form.asStateFlow()
 
     private val _busy = MutableStateFlow(false)
@@ -168,22 +173,81 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         restoreConversation()
     }
 
-    fun saveProvider(baseUrl: String, modelId: String, apiKey: String) {
+    fun saveProvider(baseUrl: String, modelId: String, apiKey: String, name: String = "") {
+        val current = _providers.value
+        val primary = current.first()
         val base = baseUrl.trim().ifEmpty { DEFAULT_BASE }
-        val free = FreeModels.isFreeBase(base)
-        val model = (if (free) FreeModels.canonical(modelId) else modelId.trim()).ifEmpty { DEFAULT_MODEL }
-        val key = if (free) "" else apiKey.trim()
-        applyForm(ProviderForm(base, model, key))
+        val changedBase = primary.baseUrl.trimEnd('/') != base.trimEnd('/')
+        val resolvedName = name.trim().ifEmpty {
+            if (changedBase) ProviderProfiles.nameFor(base, primary.name) else primary.name
+        }
+        val updated = ProviderProfiles.normalize(
+            primary.copy(
+                name = resolvedName,
+                baseUrl = base,
+                modelId = modelId,
+                apiKey = apiKey,
+            ),
+        )
+        updateProviders(listOf(updated) + current.drop(1))
     }
 
-    private fun applyForm(form: ProviderForm) {
-        _form.value = form
+    private fun updateProviders(next: List<ProviderProfile>) {
+        val clean = ProviderProfiles.sanitize(next)
+        _providers.value = clean
+        _form.value = clean.first().toForm()
         prefs.edit()
-            .putString(KEY_BASE, form.baseUrl)
-            .putString(KEY_MODEL, form.modelId)
-            .putString(KEY_KEY, form.apiKey)
+            .putString(KEY_PROVIDERS, ProviderProfiles.encode(clean))
+            .remove(KEY_BASE)
+            .remove(KEY_MODEL)
+            .remove(KEY_KEY)
             .apply()
         runner = null
+    }
+
+    /** Adds a provider at the end of the failover order (never replaces primary). */
+    fun addProvider(name: String, baseUrl: String, modelId: String, apiKey: String) {
+        val profile = ProviderProfiles.newProfile(name, baseUrl, modelId, apiKey)
+        updateProviders(ProviderProfiles.add(_providers.value, profile))
+        _status.value = "Added ${ProviderProfiles.normalize(profile).name} to failover order."
+    }
+
+    fun updateProvider(id: String, name: String, baseUrl: String, modelId: String, apiKey: String) {
+        val existing = _providers.value.firstOrNull { it.id == id } ?: return
+        val updated = existing.copy(
+            name = name,
+            baseUrl = baseUrl,
+            modelId = modelId,
+            apiKey = apiKey,
+        )
+        updateProviders(ProviderProfiles.replace(_providers.value, updated))
+        _status.value = "Updated ${ProviderProfiles.normalize(updated).name}"
+    }
+
+    fun removeProvider(id: String) {
+        val current = _providers.value
+        if (current.size <= 1) {
+            _status.value = "Keep at least one provider."
+            return
+        }
+        val wasPrimary = current.first().id == id
+        updateProviders(ProviderProfiles.remove(current, id))
+        if (wasPrimary) {
+            _status.value = "Primary provider is now ${_providers.value.first().name}"
+        }
+    }
+
+    /** Moves a provider up (-1) or down (+1); index 0 is primary. */
+    fun moveProvider(id: String, delta: Int) {
+        val current = _providers.value
+        val moved = ProviderProfiles.move(current, id, delta)
+        if (moved.map { it.id } == current.map { it.id }) return
+        updateProviders(moved)
+        _status.value = if (moved.first().id == id) {
+            "Primary provider is now ${moved.first().name}"
+        } else {
+            "Failover order updated."
+        }
     }
 
     fun completeWelcome() {
@@ -253,20 +317,22 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         selectModel(resolvedBase, clean)
     }
 
-    /** Selects a model and its endpoint; switches away from stale BYOK keys on endpoint changes. */
+    /**
+     * Selects a model and its endpoint. Profiles already serving that endpoint
+     * are promoted to primary with their saved key intact; switching to a new
+     * endpoint demotes the previous primary to failover so its key is preserved.
+     */
     fun selectModel(baseUrl: String, modelId: String) {
+        val clean = modelId.trim()
         val base = baseUrl.trim().ifEmpty { DEFAULT_BASE }
-        val free = FreeModels.isFreeBase(base)
-        val model = (if (free) FreeModels.canonical(modelId) else modelId.trim()).ifEmpty { DEFAULT_MODEL }
-        val old = _form.value
-        val sameBase = old.baseUrl.trimEnd('/') == base.trimEnd('/')
-        val key = when {
-            free -> ""
-            sameBase -> old.apiKey
-            else -> ""
+        val next = ProviderProfiles.selectModel(_providers.value, base, clean)
+        updateProviders(next)
+        val model = next.first().modelId
+        _status.value = if (FreeModels.isFreeBase(next.first().baseUrl)) {
+            "Free model: ${FreeModels.label(model)}"
+        } else {
+            "Model set to $model"
         }
-        applyForm(ProviderForm(base, model, key))
-        _status.value = if (free) "Free model: ${FreeModels.label(model)}" else "Model set to $model"
     }
 
     private fun loadSettings(): UiSettings = UiSettings(
@@ -402,48 +468,65 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         return hits
     }
 
-    private fun loadForm(): ProviderForm {
-        val storedBase = prefs.getString(KEY_BASE, null)
-        val storedModel = prefs.getString(KEY_MODEL, null)
-        val storedKey = prefs.getString(KEY_KEY, "") ?: ""
-        // Migrate the old OpenAI default to built-in keyless Free models.
-        val legacy = storedBase == LEGACY_DEFAULT_BASE &&
-            storedModel == LEGACY_DEFAULT_MODEL &&
-            storedKey.isBlank()
-        val base = if (storedBase == null || legacy) DEFAULT_BASE else storedBase
-        val rawModel = if (storedModel == null || legacy) DEFAULT_MODEL else storedModel
-        val free = FreeModels.isFreeBase(base)
-        val model = if (free) FreeModels.canonical(rawModel) else rawModel
-        val key = if (free) "" else storedKey
-        return ProviderForm(base, model, key)
+    private fun ProviderProfile.toForm(): ProviderForm = ProviderForm(baseUrl, modelId, apiKey)
+
+    private fun loadProviders(): List<ProviderProfile> {
+        val stored = prefs.getString(KEY_PROVIDERS, null)
+        if (stored != null) return ProviderProfiles.decode(stored)
+        return ProviderProfiles.migrateLegacy(
+            prefs.getString(KEY_BASE, null),
+            prefs.getString(KEY_MODEL, null),
+            prefs.getString(KEY_KEY, ""),
+        )
     }
 
     private fun runnerFor(form: ProviderForm): TurnRunner {
         runner?.let { return it }
-        val curated = OpenAiCompatAdapter.curatedModelsFor(form.baseUrl)
-        val adapter = OpenAiCompatAdapter(
-            id = "primary",
-            defaultBaseUrl = form.baseUrl,
-            client = rotator.client,
-            curatedModels = curated,
-        )
-        val config = ProviderConfig(
-            id = "primary",
-            baseUrl = form.baseUrl,
-            modelId = form.modelId,
-            contextWindow = form.contextWindow,
-            keyAlias = "primary",
-            customModel = curated.none { it.id == form.modelId },
-        )
-        val directory = InMemoryProviderDirectory(
-            linkedMapOf("primary" to InMemoryProviderDirectory.Entry(config, adapter, form.apiKey)),
-        )
+        val entries = LinkedHashMap<String, InMemoryProviderDirectory.Entry>()
+        for (profile in _providers.value) {
+            val curated = OpenAiCompatAdapter.curatedModelsFor(profile.baseUrl)
+            val adapter = OpenAiCompatAdapter(
+                id = profile.id,
+                defaultBaseUrl = profile.baseUrl,
+                client = rotator.client,
+                curatedModels = curated,
+            )
+            val config = ProviderConfig(
+                id = profile.id,
+                baseUrl = profile.baseUrl,
+                modelId = profile.modelId,
+                contextWindow = OpenAiCompatAdapter.contextWindowFor(profile.baseUrl, profile.modelId),
+                keyAlias = ProviderProfiles.proofStamp(profile),
+                customModel = curated.none { it.id == profile.modelId },
+            )
+            entries[profile.id] = InMemoryProviderDirectory.Entry(config, adapter, profile.apiKey)
+        }
+        if (entries.isEmpty()) {
+            // ProviderProfiles.sanitize guarantees a free fallback; kept for safety.
+            val curated = OpenAiCompatAdapter.curatedModelsFor(form.baseUrl)
+            val adapter = OpenAiCompatAdapter(
+                id = "primary",
+                defaultBaseUrl = form.baseUrl,
+                client = rotator.client,
+                curatedModels = curated,
+            )
+            val config = ProviderConfig(
+                id = "primary",
+                baseUrl = form.baseUrl,
+                modelId = form.modelId,
+                contextWindow = form.contextWindow,
+                keyAlias = "primary",
+                customModel = curated.none { it.id == form.modelId },
+            )
+            entries["primary"] = InMemoryProviderDirectory.Entry(config, adapter, form.apiKey)
+        }
+        val directory = InMemoryProviderDirectory(entries)
         return TurnRunner(
             engine = engine,
             directory = directory,
             store = store,
             scope = viewModelScope,
-            compactor = Compactor { _, history -> compactHistory(history, form.contextWindow) },
+            compactor = Compactor { _, history, window -> compactHistory(history, window) },
             rotator = if (_rotation.value) rotator else null,
             clock = System::currentTimeMillis,
         ).also { runner = it }
@@ -650,6 +733,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
 
+    private fun providerLabel(id: String): String =
+        _providers.value.firstOrNull { it.id == id }?.name ?: id
+
     private fun onEvent(event: TurnEvent, assistantId: Long) {
         if (activeAssistantId != assistantId) return
         when (event) {
@@ -662,14 +748,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is TurnEvent.ThinkingDelta -> appendTo(thinkingIdFor(assistantId), event.text)
             is TurnEvent.Held -> {
                 val remaining = Classifier.formatRemaining(event.until - System.currentTimeMillis())
-                _status.value = "Free window on ${event.providerId} — resuming in $remaining"
+                _status.value = "Free window on ${providerLabel(event.providerId)} — resuming in $remaining"
             }
-            is TurnEvent.Failover -> _status.value = "Switched provider: ${event.from ?: "?"} → ${event.to}"
-            is TurnEvent.Rotating -> _status.value = "Exit metered on ${event.providerId} — rotating exit…"
-            is TurnEvent.Rotated -> _status.value = "New exit ${event.egressIp ?: "?"} — retrying ${event.providerId}"
+            is TurnEvent.Failover -> _status.value =
+                "Switched provider: ${event.from?.let(::providerLabel) ?: "?"} → ${providerLabel(event.to)}"
+            is TurnEvent.Rotating -> _status.value = "Exit metered on ${providerLabel(event.providerId)} — rotating exit…"
+            is TurnEvent.Rotated -> _status.value = "New exit ${event.egressIp ?: "?"} — retrying ${providerLabel(event.providerId)}"
             is TurnEvent.RotateFailed -> _status.value = "Rotation failed (${event.message}) — falling back"
             is TurnEvent.RouteRestored ->
-                _status.value = "Proxy exit failed — back on direct connection, retrying ${event.providerId}"
+                _status.value = "Proxy exit failed — back on direct connection, retrying ${providerLabel(event.providerId)}"
             is TurnEvent.Compacting -> _status.value = "Compacting conversation…"
             is TurnEvent.Compacted ->
                 _status.value = "Compacted conversation (trimmed ${event.dropped} older messages) — retrying"
@@ -691,7 +778,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 dropEmptyReply(assistantId)
                 dropThinking()
                 val msg = when (event.reason) {
-                    BlockReason.NeedsAuth -> "Provider rejected the API key (401/403). Fix it in Settings."
+                    BlockReason.NeedsAuth -> "Provider rejected the API key (401/403). Fix it in Settings → Models & provider."
                     BlockReason.PolicyRefusal -> "The model refused this request."
                     BlockReason.NoProviders -> "No providers configured."
                 }
@@ -802,8 +889,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         const val DEFAULT_BASE = FreeModels.BASE_URL
         const val DEFAULT_MODEL = FreeModels.DEFAULT_MODEL
-        private const val LEGACY_DEFAULT_BASE = "https://api.openai.com/v1"
-        private const val LEGACY_DEFAULT_MODEL = "gpt-4o-mini"
+        private const val KEY_PROVIDERS = "providers_json"
         private const val KEY_BASE = "base_url"
         private const val KEY_MODEL = "model_id"
         private const val KEY_KEY = "api_key"
