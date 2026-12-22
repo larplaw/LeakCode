@@ -2,39 +2,43 @@ package dev.leakcode.ui.effects
 
 import android.content.Context
 import android.provider.Settings
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.material3.MaterialTheme
+import dev.leakcode.ui.theme.LeakRadius
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -56,16 +60,52 @@ fun motionAllowed(context: Context): Boolean {
 }
 
 /**
- * Seconds since the effect started moving. Stays at 0 (a static frame) when
- * reduced motion is on, when [enabled] is false, or while the app is not
- * RESUMED (backgrounded / screen off).
+ * One animation clock for the whole app. Effects and glass borders subscribe
+ * while they are on screen; the frame loop only runs when at least one
+ * subscriber needs motion, the app is RESUMED, and reduced motion is off.
+ * Every draw lambda reads [seconds] in the draw phase, so ticks invalidate draw
+ * instead of recomposing composables.
  */
+class EffectClock internal constructor() {
+    private val secondsState = mutableFloatStateOf(0f)
+    val seconds: State<Float> get() = secondsState
+    private var subscriberCount by mutableIntStateOf(0)
+    val subscribers: Int get() = subscriberCount
+
+    internal fun acquire() {
+        subscriberCount += 1
+    }
+
+    internal fun release() {
+        if (subscriberCount > 0) subscriberCount -= 1
+    }
+
+    internal fun now(): Float = secondsState.floatValue
+
+    internal fun advance(dt: Float) {
+        secondsState.floatValue += dt
+    }
+
+    internal fun reset() {
+        secondsState.floatValue = 0f
+    }
+}
+
+val LocalEffectClock = staticCompositionLocalOf<EffectClock> {
+    error("ProvideEffectClock is missing above this composable")
+}
+
+/** Shared zero time used when a specific effect is inactive. */
+val StaticEffectTime: State<Float> = object : State<Float> {
+    override val value: Float = 0f
+}
+
 @Composable
-private fun rememberSeconds(enabled: Boolean): State<Float> {
+fun ProvideEffectClock(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val animationsOn = remember(context) { motionAllowed(context) }
-    var resumed by remember {
+    var resumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
     DisposableEffect(lifecycleOwner) {
@@ -75,21 +115,35 @@ private fun rememberSeconds(enabled: Boolean): State<Float> {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val moving = enabled && animationsOn && resumed
-    return produceState(0f, moving) {
-        if (!moving) {
-            value = 0f
-            return@produceState
+    val clock = remember { EffectClock() }
+    val running = animationsOn && resumed && clock.subscribers > 0
+    LaunchedEffect(running, clock) {
+        if (!running) {
+            clock.reset()
+            return@LaunchedEffect
         }
         var last = withFrameNanos { it }
-        value = 0f
         while (true) {
             val now = withFrameNanos { it }
-            value += (now - last) / 1_000_000_000f
+            clock.advance((now - last) / 1_000_000_000f)
             last = now
         }
     }
+    CompositionLocalProvider(LocalEffectClock provides clock, content = content)
 }
+
+@Composable
+private fun effectSeconds(enabled: Boolean): State<Float> {
+    val clock = LocalEffectClock.current
+    DisposableEffect(enabled, clock) {
+        if (enabled) clock.acquire()
+        onDispose { if (enabled) clock.release() }
+    }
+    return if (enabled) clock.seconds else StaticEffectTime
+}
+
+private const val MAX_SNOWFLAKES = 36
+private val LIGHT_COLORS = listOf(Holiday.Berry, Holiday.Gold, Holiday.Pine)
 
 private class Flake(val x: Float, val y: Float, val r: Float, val speed: Float)
 
@@ -100,23 +154,34 @@ fun Snowfall(
     count: Int = 28,
     enabled: Boolean = true,
 ) {
-    val time = rememberSeconds(enabled)
-    val flakes = remember(count) {
-        List(count) {
+    val capped = count.coerceIn(0, MAX_SNOWFLAKES)
+    val time = effectSeconds(enabled && capped > 0)
+    val flakes = remember(capped) {
+        List(capped) {
             Flake(
                 Random.nextFloat(), Random.nextFloat(),
                 1f + Random.nextFloat() * 1.5f, 0.02f + Random.nextFloat() * 0.03f,
             )
         }
     }
-    Canvas(modifier) {
-        val t = time.value
-        flakes.forEach {
-            val y = (it.y + t * it.speed) % 1f
-            val x = it.x * size.width + sin(t + it.y * 10f) * 8.dp.toPx()
-            drawCircle(Holiday.Snow.copy(alpha = 0.35f), it.r.dp.toPx(), Offset(x, y * size.height))
-        }
-    }
+    Spacer(
+        modifier.drawWithCache {
+            val densityScale = density
+            onDrawBehind {
+                val t = time.value
+                for (i in flakes.indices) {
+                    val f = flakes[i]
+                    val y = (f.y + t * f.speed) % 1f
+                    val x = f.x * size.width + sin(t + f.y * 10f) * 8.dp.toPx()
+                    drawCircle(
+                        Holiday.Snow.copy(alpha = 0.35f),
+                        f.r * densityScale,
+                        Offset(x, y * size.height),
+                    )
+                }
+            }
+        },
+    )
 }
 
 /** Replaces the divider under the header. */
@@ -126,22 +191,35 @@ fun StringLights(
     bulbs: Int = 14,
     enabled: Boolean = true,
 ) {
-    val time = rememberSeconds(enabled)
-    val colors = listOf(Holiday.Berry, Holiday.Gold, Holiday.Pine)
-    Canvas(modifier.fillMaxWidth().height(14.dp)) {
-        val step = size.width / bulbs
-        for (i in 0 until bulbs) {
+    val count = bulbs.coerceIn(1, 32)
+    val time = effectSeconds(enabled)
+    Spacer(
+        modifier.fillMaxWidth().height(14.dp).drawWithCache {
+            val step = size.width / count
             val wire = Path().apply {
-                moveTo(i * step, 1.dp.toPx())
-                quadraticBezierTo((i + 0.5f) * step, 9.dp.toPx(), (i + 1) * step, 1.dp.toPx())
+                for (i in 0 until count) {
+                    moveTo(i * step, 1.dp.toPx())
+                    quadraticBezierTo((i + 0.5f) * step, 9.dp.toPx(), (i + 1) * step, 1.dp.toPx())
+                }
             }
-            drawPath(wire, Color(0xFF3A3A40), style = Stroke(1.dp.toPx()))
-            val glow = 0.65f + 0.35f * sin(time.value * 2f + i * 2.1f)
-            val c = Offset((i + 0.5f) * step, 8.dp.toPx())
-            drawCircle(colors[i % 3].copy(alpha = glow * 0.25f), 6.dp.toPx(), c)
-            drawCircle(colors[i % 3].copy(alpha = glow), 2.5.dp.toPx(), c)
-        }
-    }
+            val wireColor = Color(0xFF3A3A40)
+            val wireStyle = Stroke(1.dp.toPx())
+            val bulbY = 8.dp.toPx()
+            val glowR = 6.dp.toPx()
+            val coreR = 2.5.dp.toPx()
+            onDrawBehind {
+                val t = time.value
+                drawPath(wire, wireColor, style = wireStyle)
+                for (i in 0 until count) {
+                    val glow = 0.65f + 0.35f * sin(t * 2f + i * 2.1f)
+                    val c = Offset((i + 0.5f) * step, bulbY)
+                    val color = LIGHT_COLORS[i % 3]
+                    drawCircle(color.copy(alpha = glow * 0.25f), glowR, c)
+                    drawCircle(color.copy(alpha = glow), coreR, c)
+                }
+            }
+        },
+    )
 }
 
 /** Blinking connection light. [online] false (or null latency) means offline. */
@@ -152,17 +230,21 @@ fun StatusLight(
     online: Boolean = latencyMs != null,
     enabled: Boolean = true,
 ) {
-    val time = rememberSeconds(enabled)
+    val time = effectSeconds(enabled)
     val color = when {
         !online -> Holiday.Berry
         latencyMs == null -> Holiday.Gold
         latencyMs > 1000 -> Holiday.Gold
         else -> Holiday.Pine
     }
-    Spacer(modifier.size(8.dp).drawBehind {
-        val a = 0.7f + 0.3f * sin(time.value * PI.toFloat())
-        drawCircle(color.copy(alpha = a), size.minDimension / 2f)
-    })
+    Spacer(
+        modifier.size(8.dp).drawWithCache {
+            onDrawBehind {
+                val a = if (!enabled) 1f else 0.7f + 0.3f * sin(time.value * PI.toFloat())
+                drawCircle(color.copy(alpha = a), size.minDimension / 2f)
+            }
+        },
+    )
 }
 
 /** Three lights in sequence, for the thinking state. */
@@ -171,58 +253,78 @@ fun ThinkingLights(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val time = rememberSeconds(enabled)
-    val colors = listOf(Holiday.Berry, Holiday.Gold, Holiday.Pine)
-    Canvas(modifier.size(36.dp, 10.dp)) {
-        val active = (time.value * 3f).toInt() % 3
-        colors.forEachIndexed { i, c ->
-            drawCircle(
-                c.copy(alpha = if (i == active) 1f else 0.3f),
-                4.dp.toPx(),
-                Offset((6 + i * 12).dp.toPx(), size.height / 2f),
-            )
-        }
-    }
+    val time = effectSeconds(enabled)
+    Spacer(
+        modifier.size(36.dp, 10.dp).drawWithCache {
+            val radius = 4.dp.toPx()
+            val cy = size.height / 2f
+            val step = 12.dp.toPx()
+            val start = 6.dp.toPx()
+            onDrawBehind {
+                val t = time.value
+                val active = if (enabled) (t * 3f).toInt() % 3 else 0
+                for (i in 0 until 3) {
+                    drawCircle(
+                        LIGHT_COLORS[i].copy(alpha = if (i == active) 1f else 0.3f),
+                        radius,
+                        Offset(start + i * step, cy),
+                    )
+                }
+            }
+        },
+    )
 }
 
-/** Soft mound of snow resting on the top edge of the input box. */
+/**
+ * Soft cap of snow hugging the rounded top edge of the input box. Rendered as
+ * an overlay matching the input's size; clipped to the rounded top corners so
+ * the drift follows the input's shape instead of sitting above it as a strip.
+ */
 @Composable
 fun Snowdrift(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val time = rememberSeconds(enabled)
-    Canvas(modifier.fillMaxWidth().height(12.dp)) {
-        val t = time.value
-        val w = size.width
-        val h = size.height
-        val drift = Path().apply {
-            moveTo(0f, h)
-            cubicTo(
-                w * 0.18f, h * 0.15f + sin(t) * 1.dp.toPx(),
-                w * 0.34f, h * 0.85f,
-                w * 0.52f, h * 0.45f,
-            )
-            cubicTo(
-                w * 0.68f, h * 0.10f + sin(t + 1.3f) * 1.dp.toPx(),
-                w * 0.84f, h * 0.90f,
-                w, h * 0.35f,
-            )
-            lineTo(w, h)
-            close()
-        }
-        drawPath(drift, Holiday.Snow.copy(alpha = 0.22f))
-        drawPath(
-            drift,
-            Holiday.Snow.copy(alpha = 0.35f),
-            style = Stroke(1.dp.toPx()),
-        )
-    }
+    val time = effectSeconds(enabled)
+    Spacer(
+        modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val r = LeakRadius.toPx().coerceAtMost(minOf(w, h) / 2f)
+            val clip = Path().apply {
+                moveTo(0f, h)
+                lineTo(0f, r)
+                quadraticBezierTo(0f, 0f, r, 0f)
+                lineTo(w - r, 0f)
+                quadraticBezierTo(w, 0f, w, r)
+                lineTo(w, h)
+                close()
+            }
+            val cap = 10.dp.toPx().coerceAtMost(h * 0.45f)
+            val snow = Holiday.Snow
+            onDrawBehind {
+                val t = time.value
+                val drift = sin(t * 0.8f) * w * 0.012f
+                clipPath(clip) {
+                    drawOval(
+                        snow.copy(alpha = 0.24f),
+                        topLeft = Offset(-w * 0.06f + drift, -cap * 0.85f),
+                        size = Size(w * 1.12f, cap * 1.5f),
+                    )
+                    drawOval(
+                        snow.copy(alpha = 0.18f),
+                        topLeft = Offset(w * 0.16f - drift, -cap * 0.55f),
+                        size = Size(w * 0.72f, cap * 1.05f),
+                    )
+                }
+            }
+        },
+    )
 }
 
 /**
  * One-shot sparkle burst around the send button. [trigger] increments on each
- * send; 0 means idle. Draws nothing when holiday mode or motion is off.
+ * send; 0 means idle. Draws nothing when holiday/performance or motion is off.
  */
 @Composable
 fun SendSparkle(
@@ -231,69 +333,105 @@ fun SendSparkle(
     enabled: Boolean = true,
 ) {
     val context = LocalContext.current
-    val animationsOn = remember(context) { motionAllowed(context) }
-    val progress = remember { Animatable(1f) }
-    LaunchedEffect(trigger) {
-        if (!enabled || trigger == 0 || !animationsOn) {
-            progress.snapTo(1f)
+    val motionOn = remember(context) { motionAllowed(context) }
+    val clock = LocalEffectClock.current
+    var start by remember { mutableStateOf(-1f) }
+    LaunchedEffect(trigger, enabled, motionOn) {
+        if (!enabled || !motionOn || trigger == 0) {
+            start = -1f
             return@LaunchedEffect
         }
-        progress.snapTo(0f)
-        progress.animateTo(1f, tween(durationMillis = 650, easing = FastOutSlowInEasing))
+        start = clock.now()
+        clock.acquire()
+        try {
+            delay(700)
+        } finally {
+            clock.release()
+            start = -1f
+        }
     }
-    val p = progress.value
-    if (p >= 1f) {
+    val startTime = start
+    if (startTime < 0f || !enabled || !motionOn) {
         Spacer(modifier)
         return
     }
-    val colors = listOf(Holiday.Gold, Holiday.Snow, Holiday.Berry)
-    Canvas(modifier) {
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val radius = size.minDimension * (0.25f + 0.35f * p)
-        repeat(8) { i ->
-            val angle = (i * 45f + p * 30f) * PI.toFloat() / 180f
-            val start = Offset(
-                center.x + cos(angle) * radius * 0.65f,
-                center.y + sin(angle) * radius * 0.65f,
-            )
-            val end = Offset(
-                center.x + cos(angle) * radius,
-                center.y + sin(angle) * radius,
-            )
-            drawLine(
-                colors[i % 3].copy(alpha = (1f - p).coerceIn(0f, 1f)),
-                start,
-                end,
-                strokeWidth = 2.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-        }
-    }
+    val time = clock.seconds
+    Spacer(
+        modifier.drawWithCache {
+            val colors = listOf(Holiday.Gold, Holiday.Snow, Holiday.Berry)
+            val strokeWidth = 2.dp.toPx()
+            onDrawBehind {
+                val p = (time.value - startTime) / 0.65f
+                if (p < 0f || p >= 1f) return@onDrawBehind
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val radius = size.minDimension * (0.25f + 0.35f * p)
+                val alpha = (1f - p).coerceIn(0f, 1f)
+                for (i in 0 until 8) {
+                    val angle = (i * 45f + p * 30f) * PI.toFloat() / 180f
+                    val cs = cos(angle)
+                    val sn = sin(angle)
+                    val startOffset = Offset(
+                        center.x + cs * radius * 0.65f,
+                        center.y + sn * radius * 0.65f,
+                    )
+                    val endOffset = Offset(
+                        center.x + cs * radius,
+                        center.y + sn * radius,
+                    )
+                    drawLine(
+                        colors[i % 3].copy(alpha = alpha),
+                        startOffset,
+                        endOffset,
+                        strokeWidth = strokeWidth,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+        },
+    )
 }
 
 /**
- * Loading placeholder shimmer. The sweep only moves while holiday effects are
- * enabled, motion is allowed and the app is in the foreground; otherwise it
- * falls back to a static bar.
+ * Loading placeholder shimmer. A cached gradient is translated across the bar
+ * in the draw phase; Performance mode or a stopped clock leaves a static bar.
  */
 @Composable
 fun ShimmerBlock(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val time = rememberSeconds(enabled)
+    val time = effectSeconds(enabled)
     val base = MaterialTheme.colorScheme.surfaceVariant
-    val highlight = MaterialTheme.colorScheme.outline
-    val t = time.value
-    val shift = ((t * 0.45f) % 1f) * 900f - 300f
-    val brush = Brush.horizontalGradient(
-        colors = listOf(base, highlight, base),
-        startX = shift,
-        endX = shift + 300f,
-    )
+    val shape = MaterialTheme.shapes.medium
     Spacer(
         modifier
             .height(16.dp)
-            .background(brush, MaterialTheme.shapes.medium),
+            .clip(shape)
+            .drawWithCache {
+                val highlight = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color.White.copy(alpha = 0.16f),
+                        Color.Transparent,
+                    ),
+                    startX = 0f,
+                    endX = 300f,
+                )
+                onDrawBehind {
+                    drawRect(base)
+                    val shift = if (enabled) {
+                        ((time.value * 0.45f) % 1f) * 900f - 300f
+                    } else {
+                        -300f
+                    }
+                    withTransform({ translate(left = shift, top = 0f) }) {
+                        drawRect(
+                            brush = highlight,
+                            topLeft = Offset.Zero,
+                            size = Size(320f, size.height),
+                        )
+                    }
+                }
+            },
     )
 }

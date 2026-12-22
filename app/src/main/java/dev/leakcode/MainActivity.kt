@@ -10,6 +10,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import dev.leakcode.ui.chat.ChatScreen
+import dev.leakcode.ui.effects.ProvideEffectClock
 import dev.leakcode.ui.theme.LeakCodeTheme
 
 class MainActivity : ComponentActivity() {
@@ -19,11 +20,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             LeakCodeTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background,
-                ) {
-                    ChatScreen()
+                ProvideEffectClock {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background,
+                    ) {
+                        ChatScreen()
+                    }
                 }
             }
         }
