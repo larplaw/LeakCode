@@ -12,6 +12,7 @@ import dev.leakcode.core.recovery.RecoveryEngine
 import dev.leakcode.core.recovery.TurnState
 import dev.leakcode.core.recovery.Wall
 import dev.leakcode.core.rotator.Rotator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -140,6 +141,21 @@ class TurnRunner(
     }
 
     private suspend fun runTurn(
+        sessionId: String,
+        history: List<ChatMessage>,
+        clearHold: Boolean,
+        onEvent: (TurnEvent) -> Unit,
+    ) {
+        try {
+            runTurnInner(sessionId, history, clearHold, onEvent)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            onEvent(TurnEvent.Failed(Wall.Fatal(t)))
+        }
+    }
+
+    private suspend fun runTurnInner(
         sessionId: String,
         history: List<ChatMessage>,
         clearHold: Boolean,

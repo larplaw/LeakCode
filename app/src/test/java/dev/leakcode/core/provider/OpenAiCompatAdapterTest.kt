@@ -101,7 +101,7 @@ class OpenAiCompatAdapterTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody("data: [DONE]\n\n"))
 
         val events = adapter.send(config, "key", hello).toList()
-        assertEquals(listOf<ProviderEvent>(ProviderEvent.Failed(Wall.Down(0))), events)
+        assertEquals(listOf<ProviderEvent>(ProviderEvent.Failed(Wall.Down(0, "empty response stream"))), events)
     }
 
     @Test fun `401 becomes Unauthorized`() = runBlocking {

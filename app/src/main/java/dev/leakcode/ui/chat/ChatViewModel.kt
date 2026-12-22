@@ -3,6 +3,8 @@ package dev.leakcode.ui.chat
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -96,6 +98,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     val favoriteModels: StateFlow<List<String>> = _favoriteModels.asStateFlow()
 
     private var nextId = 1L
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val streamLock = Any()
+    private val pendingStream = HashMap<Long, StringBuilder>()
+    private var flushScheduled = false
+    private val flushRunnable = Runnable { flushStream() }
     private val baseClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
@@ -309,7 +316,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         sendStartedAt = System.currentTimeMillis()
 
         val history = buildHistory()
-        runnerFor(form).send(sessionId, history) { event -> onEvent(event, assistantId) }
+        try {
+            runnerFor(form).send(sessionId, history) { event -> onEvent(event, assistantId) }
+        } catch (t: Throwable) {
+            onEvent(TurnEvent.Failed(Wall.Fatal(t)), assistantId)
+        }
     }
 
     private fun buildHistory(): List<ChatMessage> = _items.value
@@ -340,12 +351,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is TurnEvent.RotateFailed -> _status.value = "Rotation failed (${event.message}) — falling back"
             is TurnEvent.Compacting -> _status.value = "Compacting conversation…"
             is TurnEvent.Finished -> {
+                flushStreamNow()
                 _status.value = null
                 _busy.value = false
             }
             is TurnEvent.Blocked -> {
+                flushStreamNow()
                 _status.value = null
                 _busy.value = false
+                dropEmptyReply(assistantId)
                 val msg = when (event.reason) {
                     BlockReason.NeedsAuth -> "Provider rejected the API key (401/403). Fix it in Settings."
                     BlockReason.PolicyRefusal -> "The model refused this request."
@@ -354,15 +368,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 append(Kind.ERROR, msg)
             }
             is TurnEvent.Failed -> {
+                flushStreamNow()
                 _status.value = null
                 _busy.value = false
+                dropEmptyReply(assistantId)
                 val msg = when (val wall = event.wall) {
                     is Wall.Clock -> "Provider still rate limited — try again shortly."
                     Wall.Size -> "Conversation is too large for this model's context window."
-                    is Wall.Down -> "Provider unavailable (${wall.status})."
-                    Wall.Unauthorized -> "Provider rejected the API key."
-                    is Wall.Policy -> "Request refused: ${wall.message}"
-                    is Wall.Fatal -> "Unexpected error: ${wall.cause?.message ?: "unknown"}"
+                    is Wall.Down -> buildString {
+                        append("Send failed: provider unavailable")
+                        if (wall.status > 0) append(" (HTTP ${wall.status})")
+                        wall.detail?.takeIf { it.isNotBlank() }?.let { append(" — $it") }
+                    }
+                    Wall.Unauthorized -> "Send failed: provider rejected the API key (401/403)."
+                    is Wall.Policy -> "Send failed: request refused — ${wall.message}"
+                    is Wall.Fatal -> {
+                        val cause = wall.cause
+                        val detail = cause?.message?.takeIf { it.isNotBlank() } ?: cause?.javaClass?.simpleName
+                        "Send failed: unexpected error" + (detail?.let { " — $it" } ?: "")
+                    }
                 }
                 append(Kind.ERROR, msg)
             }
@@ -384,9 +408,48 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         return id
     }
 
+    /**
+     * Stream chunks are buffered and flushed to the UI list at most every
+     * [STREAM_FLUSH_MS]; terminal events force a synchronous flush so the final
+     * text is never lost. Only one list copy is made per flush, not per token.
+     */
     private fun appendTo(id: Long, chunk: String) {
+        synchronized(streamLock) {
+            pendingStream.getOrPut(id) { StringBuilder() }.append(chunk)
+            if (!flushScheduled) {
+                flushScheduled = true
+                mainHandler.postDelayed(flushRunnable, STREAM_FLUSH_MS)
+            }
+        }
+    }
+
+    private fun flushStreamNow() {
+        synchronized(streamLock) {
+            mainHandler.removeCallbacks(flushRunnable)
+            flushScheduled = false
+        }
+        flushStream()
+    }
+
+    private fun flushStream() {
+        val updates: Map<Long, String> = synchronized(streamLock) {
+            flushScheduled = false
+            if (pendingStream.isEmpty()) return
+            val copy = pendingStream.mapValues { it.value.toString() }
+            pendingStream.clear()
+            copy
+        }
         _items.value = _items.value.map { item ->
-            if (item.id == id) item.copy(text = item.text + chunk) else item
+            val extra = updates[item.id]
+            if (extra != null) item.copy(text = item.text + extra) else item
+        }
+    }
+
+    /** Removes an empty streaming placeholder when the turn fails before any text. */
+    private fun dropEmptyReply(assistantId: Long) {
+        synchronized(streamLock) { pendingStream.remove(assistantId) }
+        _items.value = _items.value.filterNot {
+            (it.id == assistantId || it.kind == Kind.THINKING) && it.text.isBlank()
         }
     }
 
@@ -406,6 +469,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_RECENT_SEARCHES = "recent_searches"
         private const val KEY_FAVORITE_MODELS = "favorite_models"
         private const val MAX_RECENT_SEARCHES = 8
+        private const val STREAM_FLUSH_MS = 50L
         /** ZappCode's FREE_WALL_HOPS_MAX: two fresh-exit hops per wall, then pause. */
         private const val ROTATIONS_PER_TURN = 2
     }

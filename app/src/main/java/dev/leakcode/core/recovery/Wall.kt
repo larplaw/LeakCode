@@ -18,7 +18,7 @@ sealed interface Wall {
     data object Size : Wall
 
     /** Transport failure or 5xx. Retryable on another provider of the user's. */
-    data class Down(val status: Int) : Wall
+    data class Down(val status: Int, val detail: String? = null) : Wall
 
     /** 401 / 403. Retrying burns the token. Stop and ask the user. */
     data object Unauthorized : Wall

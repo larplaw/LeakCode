@@ -105,20 +105,27 @@ class OpenAiCompatAdapter(
         val response: Response = try {
             client.newCall(request).execute()
         } catch (t: Throwable) {
-            emit(ProviderEvent.Failed(Wall.Down(0)))
+            emit(ProviderEvent.Failed(Wall.Down(0, causeDetail(t))))
             return@flow
         }
 
         response.use { resp ->
             if (!resp.isSuccessful) {
                 val text = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
-                emit(ProviderEvent.Failed(classify(resp.code, resp.headers.toMap(), text)))
+                val wall = classify(resp.code, resp.headers.toMap(), text)
+                val detailed = if (wall is Wall.Down) {
+                    val snippet = text.trim().replace('\n', ' ').take(160)
+                    wall.copy(detail = if (snippet.isEmpty()) "HTTP ${resp.code}" else "HTTP ${resp.code}: $snippet")
+                } else {
+                    wall
+                }
+                emit(ProviderEvent.Failed(detailed))
                 return@flow
             }
 
             val source = resp.body?.source()
             if (source == null) {
-                emit(ProviderEvent.Failed(Wall.Down(0)))
+                emit(ProviderEvent.Failed(Wall.Down(0, "response had no body")))
                 return@flow
             }
 
@@ -148,18 +155,23 @@ class OpenAiCompatAdapter(
                     }
                 }
             } catch (t: Throwable) {
-                // Stream died mid-answer: that is a dead route, recoverable elsewhere.
-                if (!sawContent) emit(ProviderEvent.Failed(Wall.Down(0)))
+                // Stream died mid-answer: report the cause instead of pretending success.
+                emit(ProviderEvent.Failed(Wall.Down(0, "stream interrupted: ${causeDetail(t)}")))
                 return@flow
             }
 
             if (!sawContent) {
-                emit(ProviderEvent.Failed(Wall.Down(0)))
+                emit(ProviderEvent.Failed(Wall.Down(0, "empty response stream")))
             } else {
                 emit(ProviderEvent.Done)
             }
         }
     }.flowOn(Dispatchers.IO)
+
+    private fun causeDetail(t: Throwable): String {
+        val msg = t.message?.takeIf { it.isNotBlank() }
+        return msg ?: t.javaClass.simpleName
+    }
 
     private fun ProviderConfig.endpoint(path: String): String = baseUrl.trimEnd('/') + path
 
