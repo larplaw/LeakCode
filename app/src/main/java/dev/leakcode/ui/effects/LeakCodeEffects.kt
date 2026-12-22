@@ -150,7 +150,8 @@ fun StatusLight(
 ) {
     val time = rememberSeconds(enabled)
     val color = when {
-        !online || latencyMs == null -> Holiday.Berry
+        !online -> Holiday.Berry
+        latencyMs == null -> Holiday.Gold
         latencyMs > 1000 -> Holiday.Gold
         else -> Holiday.Pine
     }

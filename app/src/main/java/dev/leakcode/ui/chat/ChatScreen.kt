@@ -8,9 +8,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -29,11 +35,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -45,10 +53,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -57,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -80,6 +91,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -112,7 +124,7 @@ private enum class AppTab(val label: String) {
     SETTINGS("Settings"),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val welcomeSeen by vm.welcomeSeen.collectAsState()
@@ -124,12 +136,15 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val settings by vm.settings.collectAsState()
     val latency by vm.latencyMs.collectAsState()
     val recentSearches by vm.recentSearches.collectAsState()
+    val favoriteModels by vm.favoriteModels.collectAsState()
 
     var selectedTab by remember { mutableStateOf(AppTab.CHAT) }
     var input by remember { mutableStateOf("") }
     var showProvider by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var sparkleTrigger by remember { mutableStateOf(0) }
+    var showModelSheet by remember { mutableStateOf(false) }
+    val imeVisible = WindowInsets.isImeVisible
     val listState = rememberLazyListState()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -160,10 +175,12 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            BottomTabBar(
-                selected = selectedTab,
-                onSelect = { selectedTab = it },
-            )
+            if (!imeVisible) {
+                BottomTabBar(
+                    selected = selectedTab,
+                    onSelect = { selectedTab = it },
+                )
+            }
         },
     ) { outerPadding ->
         Box(
@@ -190,12 +207,18 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                         busy = busy,
                         form = form,
                         latency = latency,
+                        rotationOn = rotationOn,
+                        hideStatus = imeVisible,
                         snow = snow,
                         lights = lights,
+                        favorites = favoriteModels,
                         input = input,
                         onInputChange = { input = it },
                         listState = listState,
                         sparkleTrigger = sparkleTrigger,
+                        onOpenModelSheet = { showModelSheet = true },
+                        onAddFavorite = vm::addFavoriteModel,
+                        onRemoveFavorite = vm::removeFavoriteModel,
                         onMenu = { scope.launch { drawerState.open() } },
                         onSearch = { showSearch = true },
                         onRotate = { vm.rotateNow() },
@@ -266,6 +289,20 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
             },
         )
     }
+
+    if (showModelSheet) {
+        ModelSheet(
+            initial = form.modelId,
+            favorites = favoriteModels,
+            onSelect = { modelId ->
+                vm.setModel(modelId)
+                showModelSheet = false
+            },
+            onAddFavorite = vm::addFavoriteModel,
+            onRemoveFavorite = vm::removeFavoriteModel,
+            onDismiss = { showModelSheet = false },
+        )
+    }
 }
 
 @Composable
@@ -281,12 +318,18 @@ private fun ChatContent(
     busy: Boolean,
     form: ChatViewModel.ProviderForm,
     latency: Int?,
+    rotationOn: Boolean,
+    hideStatus: Boolean,
     snow: Boolean,
     lights: Boolean,
+    favorites: List<String>,
     input: String,
     onInputChange: (String) -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
     sparkleTrigger: Int,
+    onOpenModelSheet: () -> Unit,
+    onAddFavorite: (String) -> Unit,
+    onRemoveFavorite: (String) -> Unit,
     onMenu: () -> Unit,
     onSearch: () -> Unit,
     onRotate: () -> Unit,
@@ -311,6 +354,7 @@ private fun ChatContent(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var actionItem by remember { mutableStateOf<ChatViewModel.Item?>(null) }
+    var statusExpanded by remember { mutableStateOf(false) }
 
     val estimator = remember { TokenEstimator() }
     val usedTokens = remember(messages) {
@@ -502,71 +546,137 @@ private fun ChatContent(
         }
 
         val statusLine = status ?: if (busy) "Working…" else null
-        statusLine?.let { line ->
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                shape = MaterialTheme.shapes.medium,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        if (!hideStatus) {
+            statusLine?.let { line ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clickable { statusExpanded = !statusExpanded },
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 ) {
-                    if (lights) {
-                        StatusLight(latencyMs = latency, online = true, enabled = true)
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (lights) {
+                                StatusLight(latencyMs = latency, online = true, enabled = true)
+                            }
+                            Text(
+                                line,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                latency?.let { "$it ms" } ?: "—",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        if (statusExpanded) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Model: ${form.modelId}",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Text(
+                                "Endpoint: ${form.baseUrl}",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "Exit rotation: ${if (rotationOn) "On" else "Off"}",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Text(
+                                "Latency: ${latency?.let { "$it ms" } ?: "not measured yet"} · context ≈ $usedTokens tokens",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                     }
-                    Text(
-                        line,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                 }
             }
         }
 
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (snow) {
-                Snowdrift(
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    enabled = true,
-                )
-            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp),
-                verticalAlignment = Alignment.Bottom,
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = onInputChange,
-                    modifier = Modifier.weight(1f),
-                    shape = MaterialTheme.shapes.medium,
-                    placeholder = { Text("Message LeakCode…") },
-                    maxLines = 5,
+                InputChip(
+                    label = "Model: ${form.modelId}",
+                    onClick = onOpenModelSheet,
                 )
-                Box(contentAlignment = Alignment.Center) {
-                    Button(
-                        onClick = onSend,
-                        enabled = !busy && input.isNotBlank(),
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.heightIn(min = LeakTapTarget),
-                    ) {
-                        Text(if (busy) "…" else "Send")
-                    }
-                    SendSparkle(
-                        trigger = sparkleTrigger,
-                        modifier = Modifier.matchParentSize(),
-                        enabled = snow || lights,
+            }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (snow) {
+                    Snowdrift(
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        enabled = true,
                     )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = onInputChange,
+                        modifier = Modifier.weight(1f),
+                        shape = MaterialTheme.shapes.medium,
+                        placeholder = { Text("Spill it…") },
+                        maxLines = 5,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            focusedLabelColor = MaterialTheme.colorScheme.primary,
+                            cursorColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        ),
+                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Button(
+                            onClick = onSend,
+                            enabled = !busy && input.isNotBlank(),
+                            shape = MaterialTheme.shapes.medium,
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            modifier = Modifier.heightIn(min = LeakTapTarget),
+                        ) {
+                            Text(if (busy) "…" else "Send", fontWeight = FontWeight.SemiBold)
+                        }
+                        SendSparkle(
+                            trigger = sparkleTrigger,
+                            modifier = Modifier.matchParentSize(),
+                            enabled = snow || lights,
+                        )
+                    }
                 }
             }
         }
@@ -891,6 +1001,168 @@ private fun TokenRing(
             fontSize = 8.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun InputChip(
+    label: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .heightIn(min = LeakTapTarget)
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+            )
+            Icon(
+                Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelSheet(
+    initial: String,
+    favorites: List<String>,
+    onSelect: (String) -> Unit,
+    onAddFavorite: (String) -> Unit,
+    onRemoveFavorite: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var custom by remember { mutableStateOf(initial) }
+    val isFavorite = favorites.any { it.equals(initial, ignoreCase = true) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "Model",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                "Current: $initial",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            OutlinedTextField(
+                value = custom,
+                onValueChange = { custom = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Model ID") },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = {
+                        val m = custom.trim()
+                        if (m.isNotEmpty()) {
+                            onAddFavorite(m)
+                            onSelect(m)
+                        }
+                    },
+                    enabled = custom.isNotBlank(),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.heightIn(min = LeakTapTarget),
+                ) {
+                    Text("Use")
+                }
+                TextButton(
+                    onClick = {
+                        if (isFavorite) onRemoveFavorite(initial) else onAddFavorite(initial)
+                    },
+                    modifier = Modifier.heightIn(min = LeakTapTarget),
+                ) {
+                    Text(
+                        if (isFavorite) "Remove favorite" else "Favorite current",
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Favorites",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (favorites.isEmpty()) {
+                Text(
+                    "No favorites yet. Favorite a model to pin it here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                favorites.forEach { fav ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = LeakTapTarget)
+                            .clickable { onSelect(fav) }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Star,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            fav,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = { onRemoveFavorite(fav) },
+                            modifier = Modifier.size(LeakTapTarget),
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Remove favorite",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

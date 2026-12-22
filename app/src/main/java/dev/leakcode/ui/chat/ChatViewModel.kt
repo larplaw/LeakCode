@@ -85,6 +85,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val _recentSearches = MutableStateFlow(loadRecentSearches())
     val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
 
+    private val _favoriteModels = MutableStateFlow(loadFavoriteModels())
+    val favoriteModels: StateFlow<List<String>> = _favoriteModels.asStateFlow()
+
     private var nextId = 1L
     private val baseClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -143,6 +146,36 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun clearRecentSearches() {
         prefs.edit().remove(KEY_RECENT_SEARCHES).apply()
         _recentSearches.value = emptyList()
+    }
+
+    private fun loadFavoriteModels(): List<String> =
+        (prefs.getString(KEY_FAVORITE_MODELS, "") ?: "")
+            .split('\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+    fun addFavoriteModel(modelId: String) {
+        val m = modelId.trim()
+        if (m.isEmpty()) return
+        val next = (listOf(m) + _favoriteModels.value.filterNot { it.equals(m, ignoreCase = true) }).take(12)
+        prefs.edit().putString(KEY_FAVORITE_MODELS, next.joinToString("\n")).apply()
+        _favoriteModels.value = next
+    }
+
+    fun removeFavoriteModel(modelId: String) {
+        val next = _favoriteModels.value.filterNot { it.equals(modelId, ignoreCase = true) }
+        prefs.edit().putString(KEY_FAVORITE_MODELS, next.joinToString("\n")).apply()
+        _favoriteModels.value = next
+    }
+
+    /** Switches the model on the current provider; the runner is rebuilt on the next send. */
+    fun setModel(modelId: String) {
+        val clean = modelId.trim()
+        if (clean.isEmpty()) return
+        _form.value = _form.value.copy(modelId = clean)
+        prefs.edit().putString(KEY_MODEL, clean).apply()
+        runner = null
+        _status.value = "Model set to $clean"
     }
 
     private fun loadSettings(): UiSettings = UiSettings(
@@ -357,6 +390,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_SOUNDS = "holiday_sounds"
         private const val KEY_WELCOME = "welcome_seen"
         private const val KEY_RECENT_SEARCHES = "recent_searches"
+        private const val KEY_FAVORITE_MODELS = "favorite_models"
         private const val MAX_RECENT_SEARCHES = 8
         /** ZappCode's FREE_WALL_HOPS_MAX: two fresh-exit hops per wall, then pause. */
         private const val ROTATIONS_PER_TURN = 2
