@@ -27,6 +27,8 @@ data class ChatMessage(val role: Role, val content: String)
 sealed interface ProviderEvent {
     data class Delta(val text: String) : ProviderEvent
     data class Thinking(val text: String) : ProviderEvent
+    /** The provider stopped for a stated reason: "stop", "length", "content_filter", ... */
+    data class FinishReason(val reason: String) : ProviderEvent
     data object Done : ProviderEvent
     /** The adapter owns classification; transport failures arrive as Wall.Down(0). */
     data class Failed(val wall: Wall) : ProviderEvent

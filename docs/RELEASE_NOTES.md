@@ -1,44 +1,80 @@
-# LeakCode v1.0.0
+# LeakCode v1.1.0
 
-The first full release of the LeakCode Android client, built as a signed release
-APK.
+LeakCode v1.1.0 is the embedded-Termux, embedded-WARP release. It keeps the
+keyless Free model chat from v1.0.0 and adds the ZappCode-style exit rotation
+stack, OpenCode Unlimited auto-recovery, and Shizuku Protect.
 
 ## Highlights
 
-- Built-in keyless Free models on OpenCode's inference endpoint, with
-  `deepseek-v4.1-flash-free` as the default. No API key or Authorization header
-  is sent for Free models.
-- Add your own OpenAI-compatible providers (OpenRouter, Groq, DeepSeek,
-  Cerebras, Together presets, or any custom endpoint). Keys stay in
-  Keystore-backed encrypted preferences.
-- Ordered multi-provider failover: reorder, edit, add, remove, or promote any
-  provider to primary in Settings. The model picker can promote an existing
-  profile without losing its saved key.
-- Recovery engine with classified walls (Clock, Size, Down, Unauthorized,
-  Policy, Fatal), hold and resume, two-stage proof, and bounded exit rotation
-  through public HTTP proxy lists. A dead proxy route restores direct and
-  retries the same provider.
-- Sliding-window compaction at 85 percent of the active model's context window,
-  including after failover to a provider with a smaller window.
-- Stop button cancels an in-flight stream and keeps the partial reply.
-- Local JSON session archive (newest 50 chats) with a drawer, new chat, clear
-  current chat, per-session delete, and cross-session search.
-- Black-glass red and white interface with optional seasonal effects and a
-  Performance mode.
+- **OpenCode Unlimited recovery.** A master switch plus granular toggles for
+  auto-continue on token exhaustion (`finish_reason=length`), auto-resume after
+  a wall, rotation on usage limits, fresh WARP first, and Shield.
+- **Auto-continue.** When a model stops at its output limit, LeakCode sends
+  `continue` automatically (bounded to 4 times) so long answers keep going.
+- **Auto-resume.** After a final wall (429, free usage limit, exhausted
+  failover, or transport failure), LeakCode clears client lockout state and
+  lane flags, backs off on the wall ladder (15s, 30s, 60s, 120s, 240s, capped
+  at 5 minutes), rotates the exit when the lane is up, and sends `continue`.
+- **Embedded Termux.** The full Termux APK (113.9 MB, all ABIs) ships inside the
+  app, staged and SHA-256 verified, installed through FileProvider. Termux's
+  `RUN_COMMAND` relay starts and updates the lane from inside the app.
+- **Embedded lane proxy.** The `zapp_lane` arm64 binary is served from a
+  loopback-only payload server to Termux and runs on `127.0.0.1:41988`.
+  Provider requests route through it so Termux's sockets ride LeakCode's
+  WireGuard tunnel.
+- **Fresh Cloudflare WARP rotation.** Registers a fresh keyless WARP peer with
+  `api.cloudflareclient.com/v0a2302`, builds a WireGuard config that includes
+  only `com.termux`, brings the tunnel up through WireGuard's `GoBackend`, and
+  proves the new exit through the lane proxy trace. Old registrations are
+  deleted after the new exit is proven; failures roll back cleanly.
+- **Lane modes.** Egress mode picker with `warp`, `custom` (SOCKS5 or HTTP
+  proxy), `tor`, and `clean`. Mode changes are written to
+  `~/.zapp/lane/egress_mode.json` and poked through a lane CONNECT so the lane
+  reloads immediately. Switching away from WARP brings the tunnel down so
+  custom/Tor/clean exits do not silently ride WARP.
+- **Connection and recovery card.** Live status for lane, exit IP, WARP
+  tunnel, VPN consent, Termux install, RUN_COMMAND permission, and Shizuku.
+  Buttons walk through install Termux, allow relay, enable external apps,
+  allow WARP VPN, start or restart lane, allow Shizuku, and run Protect.
+- **Shizuku Protect.** Binds the Shizuku user service (`IUserService` with
+  explicit transaction IDs) and runs ZappCode's Protect command set: disable
+  Transsion power killers (RMS only with Shield), whitelist LeakCode and Termux
+  from Doze, set active standby bucket, and allow background activity.
+- **Free model fixes.** The OpenAI-compatible adapter now handles non-stream
+  JSON responses and emits finish reasons, so free endpoints that ignore
+  `stream: true` still work and token exhaustion is detected.
 
 ## Install
 
-1. Download `LeakCode-v1.0.0.apk` from this release.
+1. Download `LeakCode-v1.1.0.apk` from this release.
 2. Allow installs from unknown apps for your browser or file manager.
 3. Install on Android 8.0 or newer (`dev.leakcode`).
 
 If you previously installed a debug build signed with a different key, uninstall
 it first. Release builds are signed with the LeakCode release key.
 
+After installing, open Settings, Connection & recovery, then follow the setup
+buttons in order:
+
+1. Install Termux (uninstall any other Termux first).
+2. Allow relay (grant Termux RUN_COMMAND).
+3. Enable external apps (copies the setup command and opens Termux; paste it
+   once).
+4. Allow WARP VPN (Android VPN consent dialog).
+5. Start or restart lane.
+6. Optional: Allow Shizuku and Protect device.
+
 ## Known limits
 
-- WARP/WireGuard and Tor exit lanes are not implemented; the rotator uses public
-  HTTP proxy lists only.
+- The APK is large (roughly 130 MB or more) because the full universal Termux
+  APK is embedded. This is intentional so Termux installs offline with no Play
+  Store dependency.
+- Shizuku Protect requires the Shizuku app and its server running. LeakCode
+  never bundles Shizuku.
+- WARP rotation requires Android VPN consent. Fresh WARP registration uses
+  Cloudflare's keyless API and may be rate limited.
+- Tor mode uses the lane's built-in Tor support; the first circuit can take
+  several seconds.
 - No export/import or cloud sync for chats, no tool execution or bundled agent
   engine, and holds/turns do not resume after the app process is killed.
 - Chat is single-flight (no steer or queue setting yet).

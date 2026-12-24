@@ -28,15 +28,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.leakcode.core.egress.EgressMode
 import dev.leakcode.core.provider.FreeModels
 import dev.leakcode.core.provider.ProviderProfile
 import dev.leakcode.ui.chat.ChatViewModel
 import dev.leakcode.ui.chat.ProviderDialog
+import dev.leakcode.ui.theme.GlassTextField
 import dev.leakcode.ui.theme.LeakRadius
 import dev.leakcode.ui.theme.LeakTapTarget
 import dev.leakcode.ui.theme.glassBorder
 
-/** The Settings tab: effects, provider/failover order, and credits. */
+/** The Settings tab: effects, OpenCode Unlimited recovery, embedding, providers, credits. */
 @Composable
 fun SettingsScreen(
     settings: ChatViewModel.UiSettings,
@@ -51,9 +53,24 @@ fun SettingsScreen(
     onUpdateProvider: (String, String, String, String, String) -> Unit,
     onRemoveProvider: (String) -> Unit,
     onMoveProvider: (String, Int) -> Unit,
+    unlimited: ChatViewModel.UnlimitedSettings = ChatViewModel.UnlimitedSettings(),
+    connection: ChatViewModel.ConnectionStatus = ChatViewModel.ConnectionStatus(),
+    onUnlimited: (ChatViewModel.UnlimitedSettings) -> Unit = {},
+    onRefreshConnection: () -> Unit = {},
+    onInstallTermux: () -> Unit = {},
+    onEnableExternalApps: () -> Unit = {},
+    onRequestTermuxPermission: () -> Unit = {},
+    onStartLane: () -> Unit = {},
+    onRequestVpnConsent: () -> Unit = {},
+    onShizukuPermission: () -> Unit = {},
+    onOpenShizuku: () -> Unit = {},
+    onProtect: () -> Unit = {},
+    onClearLockout: () -> Unit = {},
+    onRotateNow: () -> Unit = {},
 ) {
     var editing by remember { mutableStateOf<ProviderProfile?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var customProxyText by remember(unlimited.customProxy) { mutableStateOf(unlimited.customProxy) }
 
     Column(
         modifier = Modifier
@@ -75,6 +92,207 @@ fun SettingsScreen(
                 subtitle = "Turns off shine, snow, sparkles and shimmer; lights stay static. On by default on low-RAM devices.",
                 checked = settings.performanceMode,
                 onChange = onPerformance,
+            )
+        }
+
+        SettingsCard(title = "OpenCode Unlimited") {
+            SettingSwitch(
+                title = "OpenCode Unlimited",
+                subtitle = "Auto-resume walls, rotate exits on 429, and keep long answers going across token limits",
+                checked = unlimited.master,
+                onChange = { onUnlimited(unlimited.copy(master = it)) },
+            )
+            SettingSwitch(
+                title = "Auto-continue on output limit",
+                subtitle = "When finish_reason is length, send continue automatically (up to 4 times)",
+                checked = unlimited.autoContinue,
+                onChange = { onUnlimited(unlimited.copy(autoContinue = it)) },
+                enabled = unlimited.master,
+            )
+            SettingSwitch(
+                title = "Auto-resume after a wall",
+                subtitle = "Clear lockout state, rotate the exit, back off on the wall ladder, then send continue",
+                checked = unlimited.autoResume,
+                onChange = { onUnlimited(unlimited.copy(autoResume = it)) },
+                enabled = unlimited.master,
+            )
+            SettingSwitch(
+                title = "Rotate exit on usage wall",
+                subtitle = "Route provider calls through the Termux lane and rotate on 429 or free usage limit",
+                checked = unlimited.rotateOnLimit,
+                onChange = { onUnlimited(unlimited.copy(rotateOnLimit = it)) },
+                enabled = unlimited.master,
+            )
+            SettingSwitch(
+                title = "Fresh WARP identity first",
+                subtitle = "Register a new Cloudflare WARP peer, bring up WireGuard for Termux only, then prove the exit",
+                checked = unlimited.freshWarp,
+                onChange = { onUnlimited(unlimited.copy(freshWarp = it)) },
+                enabled = unlimited.master && unlimited.rotateOnLimit,
+            )
+            SettingSwitch(
+                title = "Shield (strict Protect)",
+                subtitle = "Include the aggressive Transsion performance disable step when running Protect",
+                checked = unlimited.shield,
+                onChange = { onUnlimited(unlimited.copy(shield = it)) },
+                enabled = unlimited.master,
+            )
+            Text(
+                "EGRESS MODE",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(
+                    EgressMode.MODE_WARP,
+                    EgressMode.MODE_TOR,
+                    EgressMode.MODE_CUSTOM,
+                    EgressMode.MODE_CLEAN,
+                ).forEach { mode ->
+                    val selected = unlimited.egressMode.equals(mode, ignoreCase = true)
+                    TextButton(
+                        onClick = { onUnlimited(unlimited.copy(egressMode = mode)) },
+                        enabled = unlimited.master,
+                        modifier = Modifier.heightIn(min = LeakTapTarget),
+                    ) {
+                        Text(
+                            if (selected) "[$mode]" else mode,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+            if (unlimited.egressMode.equals(EgressMode.MODE_CUSTOM, ignoreCase = true)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(EgressMode.TYPE_SOCKS5, EgressMode.TYPE_HTTP).forEach { type ->
+                        val selected = unlimited.customType.equals(type, ignoreCase = true)
+                        TextButton(
+                            onClick = { onUnlimited(unlimited.copy(customType = type)) },
+                            enabled = unlimited.master,
+                            modifier = Modifier.heightIn(min = LeakTapTarget),
+                        ) {
+                            Text(
+                                if (selected) "[$type]" else type,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                GlassTextField(
+                    value = customProxyText,
+                    onValueChange = { customProxyText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = "Custom proxy host:port",
+                    singleLine = true,
+                    enabled = unlimited.master,
+                )
+                TextButton(
+                    onClick = { onUnlimited(unlimited.copy(customProxy = customProxyText.trim(), egressMode = EgressMode.MODE_CUSTOM)) },
+                    enabled = unlimited.master && customProxyText.isNotBlank(),
+                    modifier = Modifier.heightIn(min = LeakTapTarget),
+                ) {
+                    Text("Save custom proxy", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TextButton(
+                    onClick = onRotateNow,
+                    enabled = !connection.busy,
+                    modifier = Modifier.heightIn(min = LeakTapTarget),
+                ) {
+                    Text("Rotate exit now", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
+                TextButton(
+                    onClick = onClearLockout,
+                    modifier = Modifier.heightIn(min = LeakTapTarget),
+                ) {
+                    Text("Clear lockout", color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+
+        SettingsCard(title = "Connection & recovery") {
+            Text(
+                if (connection.busy) "Working…" else (connection.message.ifBlank { "Embedded Termux lane, WARP tunnel and Shizuku status" }),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (connection.message.isNotBlank() && !connection.busy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            StatusLine("Lane", if (connection.laneOk) "running on 127.0.0.1:41988 · ${connection.laneMode}/${connection.laneScope}" else "offline")
+            StatusLine("Exit", connection.exitIp ?: "direct / not measured")
+            StatusLine("WARP tunnel", if (connection.warpTunnelUp) "up (Termux only)" else "down")
+            StatusLine("VPN consent", if (connection.vpnConsent) "granted" else "not granted")
+            StatusLine("Termux", if (connection.termuxInstalled) "installed" else "not installed")
+            StatusLine("RUN_COMMAND permission", if (connection.termuxPermission) "granted" else "not granted")
+            Text(
+                "Shizuku: ${connection.shizuku.ifBlank { "checking…" }}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "SETUP",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+            )
+            ActionRow {
+                TextButton(onClick = onInstallTermux, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("1. Install Termux", color = MaterialTheme.colorScheme.primary)
+                }
+                TextButton(onClick = onRequestTermuxPermission, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("2. Allow relay", color = MaterialTheme.colorScheme.primary)
+                }
+                TextButton(onClick = onEnableExternalApps, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("3. Enable external apps", color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            ActionRow {
+                TextButton(onClick = onRequestVpnConsent, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("Allow WARP VPN", color = MaterialTheme.colorScheme.primary)
+                }
+                TextButton(onClick = onStartLane, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("Start / restart lane", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
+                TextButton(onClick = onRefreshConnection, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("Refresh", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(
+                "SHIZUKU · PROTECT",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+            )
+            ActionRow {
+                TextButton(onClick = onShizukuPermission, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("Allow Shizuku", color = MaterialTheme.colorScheme.primary)
+                }
+                TextButton(onClick = onOpenShizuku, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("Open Shizuku", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = onProtect, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("Protect device", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Text(
+                "Termux and the lane are embedded (no Play Store needed). If a different Termux is already installed, uninstall it before step 1. Protect needs Shizuku running; it disables Transsion killers and whitelists LeakCode and Termux.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
@@ -305,6 +523,39 @@ private fun ProviderRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StatusLine(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun ActionRow(content: @Composable () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        content()
     }
 }
 

@@ -173,6 +173,29 @@ class OpenAiCompatAdapter(
                         return@use
                     }
 
+                    val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                    val isJson = contentType.contains("application/json") && !contentType.contains("event-stream")
+                    if (isJson) {
+                        val text = resp.body?.string().orEmpty()
+                        val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                        val choice = (obj?.get("choices") as? kotlinx.serialization.json.JsonArray)
+                            ?.firstOrNull() as? JsonObject
+                        val message = choice?.get("message") as? JsonObject
+                        val content = message?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val reasoning = message?.get("reasoning_content")?.jsonPrimitive?.contentOrNull
+                            ?: message?.get("reasoning")?.jsonPrimitive?.contentOrNull
+                        if (!reasoning.isNullOrEmpty()) send(ProviderEvent.Thinking(reasoning))
+                        val finish = choice?.get("finish_reason")?.jsonPrimitive?.contentOrNull
+                        if (!content.isNullOrEmpty()) {
+                            send(ProviderEvent.Delta(content))
+                            if (!finish.isNullOrBlank()) send(ProviderEvent.FinishReason(finish))
+                            if (isActive) send(ProviderEvent.Done)
+                        } else if (isActive) {
+                            send(ProviderEvent.Failed(Wall.Down(0, "empty response")))
+                        }
+                        return@use
+                    }
+
                     val source = resp.body?.source()
                     if (source == null) {
                         send(ProviderEvent.Failed(Wall.Down(0, "response had no body")))
@@ -180,6 +203,7 @@ class OpenAiCompatAdapter(
                     }
 
                     var sawContent = false
+                    var lastFinish: String? = null
                     try {
                         while (true) {
                             val line = source.readUtf8Line() ?: break
@@ -190,18 +214,25 @@ class OpenAiCompatAdapter(
                             if (data == "[DONE]") break
 
                             val obj = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull() ?: continue
-                            val choice = obj["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: continue
-                            val delta = choice["delta"]?.jsonObject ?: continue
-
-                            delta["reasoning_content"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
-                                send(ProviderEvent.Thinking(it))
+                            val choice = (obj["choices"] as? kotlinx.serialization.json.JsonArray)
+                                ?.firstOrNull() as? JsonObject ?: continue
+                            val delta = choice["delta"] as? JsonObject
+                            if (delta != null) {
+                                delta["reasoning_content"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
+                                    send(ProviderEvent.Thinking(it))
+                                }
+                                delta["reasoning"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
+                                    send(ProviderEvent.Thinking(it))
+                                }
+                                delta["content"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
+                                    sawContent = true
+                                    send(ProviderEvent.Delta(it))
+                                }
                             }
-                            delta["reasoning"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
-                                send(ProviderEvent.Thinking(it))
-                            }
-                            delta["content"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
-                                sawContent = true
-                                send(ProviderEvent.Delta(it))
+                            val finish = choice["finish_reason"]?.jsonPrimitive?.contentOrNull
+                            if (!finish.isNullOrBlank() && finish != lastFinish) {
+                                lastFinish = finish
+                                send(ProviderEvent.FinishReason(finish))
                             }
                         }
                     } catch (t: Throwable) {

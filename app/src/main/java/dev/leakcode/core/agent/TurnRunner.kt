@@ -100,6 +100,8 @@ sealed interface TurnEvent {
     data class RouteRestored(val providerId: String) : TurnEvent
     data class Compacting(val sessionId: String) : TurnEvent
     data class Compacted(val dropped: Int) : TurnEvent
+    /** The provider stopped on its output limit (finish_reason=length); more text is available. */
+    data class ContinuationNeeded(val providerId: String) : TurnEvent
     data class Finished(val providerId: String) : TurnEvent
     data class Blocked(val reason: BlockReason) : TurnEvent
     data class Failed(val wall: Wall) : TurnEvent
@@ -212,10 +214,14 @@ class TurnRunner(
                         )
                     }
 
-                    val wall = sendOnce(adapter, config, key, activeHistory, onEvent)
+                    val outcome = sendOnce(adapter, config, key, activeHistory, onEvent)
+                    val wall = outcome.wall
                     if (wall == null) {
                         engine.health.markProven(decision.providerId, directory.keyOf(decision.providerId), clock())
                         store.clear(sessionId)
+                        if (outcome.finishReason.equals("length", ignoreCase = true)) {
+                            onEvent(TurnEvent.ContinuationNeeded(decision.providerId))
+                        }
                         onEvent(TurnEvent.Finished(decision.providerId))
                         return
                     }
@@ -259,6 +265,10 @@ class TurnRunner(
                 is Decision.Rotate -> {
                     val r = rotator
                     if (r == null) {
+                        // A failed hop still spends the turn's hop budget, so a
+                        // permanently dead lane cannot rotate forever.
+                        turn = turn.rotated()
+                        store.save(turn)
                         decision = engine.onRotateFailed(turn, decision.wall, directory::keyOf)
                     } else {
                         onEvent(TurnEvent.Rotating(decision.providerId))
@@ -270,6 +280,8 @@ class TurnRunner(
                             // Same provider, fresh exit: honour context/size before resending.
                             decision = engine.onFailoverApplied(turn, decision.providerId, directory::keyOf)
                         } else {
+                            turn = turn.rotated()
+                            store.save(turn)
                             onEvent(TurnEvent.RotateFailed(res.message))
                             decision = engine.onRotateFailed(turn, decision.wall, directory::keyOf)
                         }
@@ -321,24 +333,28 @@ class TurnRunner(
     private suspend fun prove(adapter: ProviderAdapter, config: ProviderConfig, key: String): Wall? =
         adapter.prove(config, key)
 
-    /** Streams one attempt. Returns null on success, or the wall that ended it. */
+    private data class SendOutcome(val wall: Wall?, val finishReason: String? = null)
+
+    /** Streams one attempt. Returns the wall that ended it, or the finish reason on success. */
     private suspend fun sendOnce(
         adapter: ProviderAdapter,
         config: ProviderConfig,
         key: String,
         history: List<ChatMessage>,
         onEvent: (TurnEvent) -> Unit,
-    ): Wall? {
+    ): SendOutcome {
         var failure: Wall? = null
+        var finishReason: String? = null
         adapter.send(config, key, history).collect { event ->
             when (event) {
                 is ProviderEvent.Delta -> onEvent(TurnEvent.TextDelta(event.text))
                 is ProviderEvent.Thinking -> onEvent(TurnEvent.ThinkingDelta(event.text))
+                is ProviderEvent.FinishReason -> finishReason = event.reason
                 ProviderEvent.Done -> Unit
                 is ProviderEvent.Failed -> failure = event.wall
             }
         }
-        return failure
+        return SendOutcome(failure, finishReason)
     }
 
     fun cancel(sessionId: String) {

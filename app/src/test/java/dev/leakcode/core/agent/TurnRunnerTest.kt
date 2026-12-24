@@ -119,6 +119,45 @@ class TurnRunnerTest {
         assertEquals(1, f.adapters.getValue("a").calls)
     }
 
+    @Test fun `length finish reason asks for continuation before finishing`() = runTest {
+        val f = fixture(this, { testScheduler.currentTime }, listOf("a")) {
+            { _ ->
+                listOf(
+                    ProviderEvent.Delta("partial"),
+                    ProviderEvent.FinishReason("length"),
+                    ProviderEvent.Done,
+                )
+            }
+        }
+        val events = mutableListOf<TurnEvent>()
+        f.runner.send("s1", hello) { events += it }.join()
+
+        assertEquals(
+            listOf(
+                TurnEvent.TextDelta("partial"),
+                TurnEvent.ContinuationNeeded("a"),
+                TurnEvent.Finished("a"),
+            ),
+            events,
+        )
+    }
+
+    @Test fun `stop finish reason does not ask for continuation`() = runTest {
+        val f = fixture(this, { testScheduler.currentTime }, listOf("a")) {
+            { _ ->
+                listOf(
+                    ProviderEvent.Delta("done"),
+                    ProviderEvent.FinishReason("stop"),
+                    ProviderEvent.Done,
+                )
+            }
+        }
+        val events = mutableListOf<TurnEvent>()
+        f.runner.send("s1", hello) { events += it }.join()
+
+        assertEquals(listOf(TurnEvent.TextDelta("done"), TurnEvent.Finished("a")), events)
+    }
+
     @Test fun `proof runs once then the provider is cached as proven`() = runTest {
         val f = fixture(this, { testScheduler.currentTime }, listOf("a")) { { _ -> ok } }
         f.runner.send("s1", hello) {}.join()

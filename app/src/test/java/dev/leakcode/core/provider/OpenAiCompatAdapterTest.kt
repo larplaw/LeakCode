@@ -93,6 +93,66 @@ class OpenAiCompatAdapterTest {
         )
     }
 
+    @Test fun `non-stream json response yields delta finish reason and done`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json; charset=utf-8")
+                .setBody(
+                    """{"choices":[{"message":{"content":"Hi","reasoning_content":"think"},"finish_reason":"length"}]}""",
+                ),
+        )
+
+        val events = adapter.send(config, "key", hello).toList()
+        assertEquals(
+            listOf(
+                ProviderEvent.Thinking("think"),
+                ProviderEvent.Delta("Hi"),
+                ProviderEvent.FinishReason("length"),
+                ProviderEvent.Done,
+            ),
+            events,
+        )
+    }
+
+    @Test fun `empty non-stream json response is a failed response`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"choices":[{"message":{"content":""},"finish_reason":"stop"}]}"""),
+        )
+
+        val events = adapter.send(config, "key", hello).toList()
+        assertEquals(
+            listOf<ProviderEvent>(ProviderEvent.Failed(dev.leakcode.core.recovery.Wall.Down(0, "empty response"))),
+            events,
+        )
+    }
+
+    @Test fun `sse finish reason is emitted once and length is preserved`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"x\"},\"finish_reason\":\"length\"}]}\n\n" +
+                        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n" +
+                        "data: [DONE]\n\n",
+                ),
+        )
+
+        val events = adapter.send(config, "key", hello).toList()
+        assertEquals(
+            listOf(
+                ProviderEvent.Delta("x"),
+                ProviderEvent.FinishReason("length"),
+                ProviderEvent.Done,
+            ),
+            events,
+        )
+    }
+
     @Test fun `429 with Retry-After becomes a Clock wall`() = runBlocking {
         server.enqueue(
             MockResponse()

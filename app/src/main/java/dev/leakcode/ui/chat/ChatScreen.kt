@@ -10,6 +10,8 @@ import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -82,6 +84,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.onDispose
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -105,10 +108,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.leakcode.R
 import dev.leakcode.core.compact.TokenEstimator
+import dev.leakcode.core.egress.TermuxScripts
 import dev.leakcode.core.provider.ChatMessage
 import dev.leakcode.core.provider.FreeModels
 import dev.leakcode.core.provider.ModelInfo
@@ -159,6 +164,9 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val favoriteModels by vm.favoriteModels.collectAsState()
     val sessions by vm.sessions.collectAsState()
     val providers by vm.providers.collectAsState()
+    val unlimited by vm.unlimited.collectAsState()
+    val connection by vm.connection.collectAsState()
+    val installEvent by vm.installEvent.collectAsState()
 
     var selectedTab by remember { mutableStateOf(AppTab.CHAT) }
     var input by remember { mutableStateOf("") }
@@ -174,6 +182,22 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val version = remember(context) { appVersionName(context) }
     val online = rememberOnline()
     val haptics = LocalHapticFeedback.current
+    val termuxPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> vm.termuxPermissionResult(granted) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) vm.refreshConnectionStatus()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(installEvent) {
+        val intent = installEvent ?: return@LaunchedEffect
+        runCatching { context.startActivity(intent) }
+        vm.consumeInstallEvent()
+    }
 
     val snow = settings.holiday && settings.snow && !settings.performanceMode
     val lights = settings.holiday && settings.lights
@@ -337,6 +361,22 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                         onUpdateProvider = vm::updateProvider,
                         onRemoveProvider = vm::removeProvider,
                         onMoveProvider = vm::moveProvider,
+                        unlimited = unlimited,
+                        connection = connection,
+                        onUnlimited = vm::setUnlimited,
+                        onRefreshConnection = vm::refreshConnectionStatus,
+                        onInstallTermux = vm::installTermux,
+                        onEnableExternalApps = vm::enableTermuxExternalApps,
+                        onRequestTermuxPermission = {
+                            termuxPermissionLauncher.launch(TermuxScripts.RUN_COMMAND_PERMISSION)
+                        },
+                        onStartLane = vm::startLane,
+                        onRequestVpnConsent = vm::requestVpnConsent,
+                        onShizukuPermission = vm::requestShizukuPermission,
+                        onOpenShizuku = vm::openShizuku,
+                        onProtect = vm::protectDevice,
+                        onClearLockout = vm::clearLockout,
+                        onRotateNow = vm::rotateNow,
                     )
                 }
             }

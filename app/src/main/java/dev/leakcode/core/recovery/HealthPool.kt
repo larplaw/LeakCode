@@ -87,8 +87,19 @@ class HealthPool(
         table[providerId] = healthOf(providerId).copy(state = HealthState.PROBING)
     }
 
+    @Synchronized
     fun markFailure(providerId: String, now: Long) {
         table[providerId] = breaker.strike(healthOf(providerId), now)
+    }
+
+    /**
+     * Clear every cooling window, strike count and proof. Used by the
+     * "OpenCode Unlimited" auto-resume path after a fresh exit is proven, so a
+     * stale client-side lockout can never outlive the address that earned it.
+     */
+    @Synchronized
+    fun reset() {
+        table.clear()
     }
 
     fun isCooling(providerId: String, now: Long): Boolean =

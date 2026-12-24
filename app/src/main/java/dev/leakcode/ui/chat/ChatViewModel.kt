@@ -3,8 +3,13 @@ package dev.leakcode.ui.chat
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.net.VpnService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -15,6 +20,13 @@ import dev.leakcode.core.agent.InMemoryTurnStore
 import dev.leakcode.core.agent.TurnEvent
 import dev.leakcode.core.agent.TurnRunner
 import dev.leakcode.core.compact.HistoryCompactor
+import dev.leakcode.core.egress.AssetStager
+import dev.leakcode.core.egress.EgressMode
+import dev.leakcode.core.egress.LaneManager
+import dev.leakcode.core.egress.LaneStatus
+import dev.leakcode.core.egress.TermuxRelay
+import dev.leakcode.core.egress.TermuxScripts
+import dev.leakcode.core.egress.WarpController
 import dev.leakcode.core.provider.ChatMessage
 import dev.leakcode.core.provider.FreeModels
 import dev.leakcode.core.provider.OpenAiCompatAdapter
@@ -25,19 +37,27 @@ import dev.leakcode.core.provider.Role
 import dev.leakcode.core.recovery.BlockReason
 import dev.leakcode.core.recovery.Classifier
 import dev.leakcode.core.recovery.HealthPool
+import dev.leakcode.core.recovery.LockoutStore
 import dev.leakcode.core.recovery.RecoveryConfig
 import dev.leakcode.core.recovery.RecoveryEngine
 import dev.leakcode.core.recovery.Wall
-import dev.leakcode.core.rotator.ProxyRotator
+import dev.leakcode.core.recovery.WallCore
+import dev.leakcode.core.rotator.LaneRotator
+import dev.leakcode.core.rotator.RouteKind
 import dev.leakcode.core.session.ConversationStore
 import dev.leakcode.core.session.SessionArchive
 import dev.leakcode.core.session.StoredItem
 import dev.leakcode.core.session.StoredSession
+import dev.leakcode.core.shizuku.Protect
+import dev.leakcode.core.shizuku.ShizukuShell
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.UUID
@@ -83,6 +103,34 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val lights: Boolean = true,
         val sounds: Boolean = true,
         val performanceMode: Boolean = false,
+    )
+
+    /** OpenCode Unlimited switches: one master plus granular recovery controls. */
+    data class UnlimitedSettings(
+        val master: Boolean = true,
+        val autoContinue: Boolean = true,
+        val autoResume: Boolean = true,
+        val rotateOnLimit: Boolean = true,
+        val freshWarp: Boolean = true,
+        val shield: Boolean = true,
+        val egressMode: String = EgressMode.MODE_WARP,
+        val customProxy: String = "",
+        val customType: String = EgressMode.TYPE_SOCKS5,
+    )
+
+    /** Live status of embedded Termux, lane, WARP and Shizuku. */
+    data class ConnectionStatus(
+        val busy: Boolean = false,
+        val laneOk: Boolean = false,
+        val laneMode: String = "",
+        val laneScope: String = "",
+        val exitIp: String? = null,
+        val warpTunnelUp: Boolean = false,
+        val vpnConsent: Boolean = false,
+        val termuxInstalled: Boolean = false,
+        val termuxPermission: Boolean = false,
+        val shizuku: String = "",
+        val message: String = "",
     )
 
     /** Default Performance mode for low-RAM devices; the stored pref overrides it. */
@@ -141,19 +189,35 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val pendingStream = HashMap<Long, StringBuilder>()
     private var flushScheduled = false
     private val flushRunnable = Runnable { flushStream() }
+    /** OpenCode Unlimited switches, persisted with the rest of the app settings. */
+    private val _unlimited = MutableStateFlow(loadUnlimited())
+    val unlimited: StateFlow<UnlimitedSettings> = _unlimited.asStateFlow()
+
+    /** Termux / lane / WARP / Shizuku status for the Settings card. */
+    private val _connection = MutableStateFlow(ConnectionStatus())
+    val connection: StateFlow<ConnectionStatus> = _connection.asStateFlow()
+
+    /** One-shot install intent (Termux APK or the unknown-sources settings page). */
+    private val _installEvent = MutableStateFlow<Intent?>(null)
+    val installEvent: StateFlow<Intent?> = _installEvent.asStateFlow()
+
+    private val warp = WarpController(app)
+    private val laneManager = LaneManager(app, warp) { customModeFromSettings() }
+
     private val baseClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
-    /** Exit rotator; its [ProxyRotator.client] carries every provider call. */
-    private val rotator = ProxyRotator(baseClient)
+    /** Exit rotator; its [LaneRotator.client] carries every provider call. */
+    private val rotator = LaneRotator(baseClient, laneManager)
 
     private val _rotation = MutableStateFlow(prefs.getBoolean(KEY_ROTATE, true))
     val rotationEnabled: StateFlow<Boolean> = _rotation.asStateFlow()
 
     private val store = InMemoryTurnStore()
     private val pool = HealthPool()
+    private val lockoutStore = LockoutStore(pool)
     private val engine = RecoveryEngine(
         health = pool,
         config = RecoveryConfig(maxRotationsPerTurn = ROTATIONS_PER_TURN),
@@ -169,8 +233,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var lastPrompt: String? = null
     private val storedSessions = mutableListOf<StoredSession>()
 
+    private var autoContinuePending = false
+    private var autoContinueCount = 0
+    private var autoContinueJob: Job? = null
+    private var autoResumeJob: Job? = null
+    private var autoResumeAttempt = 0
+
     init {
+        rotator.freshWarpEnabled = _unlimited.value.freshWarp
         restoreConversation()
+        refreshConnectionStatus()
+        if (effectiveRotationOn()) {
+            viewModelScope.launch {
+                if (laneManager.status()?.ok == true) rotator.activateLane()
+            }
+        }
     }
 
     fun saveProvider(baseUrl: String, modelId: String, apiKey: String, name: String = "") {
@@ -368,6 +445,242 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _settings.value = _settings.value.copy(performanceMode = enabled)
     }
 
+    private fun loadUnlimited(): UnlimitedSettings = UnlimitedSettings(
+        master = prefs.getBoolean(KEY_UNLIMITED, true),
+        autoContinue = prefs.getBoolean(KEY_AUTO_CONTINUE, true),
+        autoResume = prefs.getBoolean(KEY_AUTO_RESUME, true),
+        rotateOnLimit = prefs.getBoolean(KEY_ROTATE, true),
+        freshWarp = prefs.getBoolean(KEY_FRESH_WARP, true),
+        shield = prefs.getBoolean(KEY_SHIELD, true),
+        egressMode = prefs.getString(KEY_EGRESS_MODE, EgressMode.MODE_WARP) ?: EgressMode.MODE_WARP,
+        customProxy = prefs.getString(KEY_CUSTOM_PROXY, "") ?: "",
+        customType = prefs.getString(KEY_CUSTOM_TYPE, EgressMode.TYPE_SOCKS5) ?: EgressMode.TYPE_SOCKS5,
+    )
+
+    private fun effectiveRotationOn(): Boolean = _unlimited.value.master && _unlimited.value.rotateOnLimit
+
+    private fun customModeFromSettings(): EgressMode? {
+        val u = _unlimited.value
+        if (!u.master) return null
+        val proxy = u.customProxy.trim()
+        if (proxy.isEmpty()) return null
+        return EgressMode(
+            mode = EgressMode.MODE_CUSTOM,
+            warpScope = EgressMode.SCOPE_ISOLATED,
+            customProxy = proxy,
+            customType = u.customType,
+        )
+    }
+
+    private fun selectedMode(): EgressMode {
+        val u = _unlimited.value
+        return EgressMode(
+            mode = u.egressMode,
+            warpScope = EgressMode.SCOPE_ISOLATED,
+            customProxy = u.customProxy,
+            customType = u.customType,
+        ).normalized()
+    }
+
+    /** Saves the OpenCode Unlimited switches and applies routing changes immediately. */
+    fun setUnlimited(next: UnlimitedSettings) {
+        val clean = next.copy(
+            egressMode = next.egressMode.trim().lowercase().takeIf { it in EgressMode.MODES } ?: EgressMode.MODE_WARP,
+            customProxy = next.customProxy.trim(),
+            customType = if (next.customType.trim().equals(EgressMode.TYPE_HTTP, ignoreCase = true)) {
+                EgressMode.TYPE_HTTP
+            } else {
+                EgressMode.TYPE_SOCKS5
+            },
+        )
+        val previous = _unlimited.value
+        _unlimited.value = clean
+        prefs.edit()
+            .putBoolean(KEY_UNLIMITED, clean.master)
+            .putBoolean(KEY_AUTO_CONTINUE, clean.autoContinue)
+            .putBoolean(KEY_AUTO_RESUME, clean.autoResume)
+            .putBoolean(KEY_ROTATE, clean.rotateOnLimit)
+            .putBoolean(KEY_FRESH_WARP, clean.freshWarp)
+            .putBoolean(KEY_SHIELD, clean.shield)
+            .putString(KEY_EGRESS_MODE, clean.egressMode)
+            .putString(KEY_CUSTOM_PROXY, clean.customProxy)
+            .putString(KEY_CUSTOM_TYPE, clean.customType)
+            .apply()
+        _rotation.value = clean.rotateOnLimit
+        rotator.freshWarpEnabled = clean.freshWarp
+        val modeChanged = previous.egressMode != clean.egressMode ||
+            previous.customProxy != clean.customProxy ||
+            previous.customType != clean.customType
+        if (!clean.master || !clean.rotateOnLimit) {
+            rotator.restoreDirect()
+            autoResumeJob?.cancel()
+            autoResumeJob = null
+        } else {
+            viewModelScope.launch {
+                if (laneManager.status()?.ok == true) {
+                    if (modeChanged) laneManager.applyMode(selectedMode())
+                    rotator.activateLane()
+                }
+            }
+        }
+        runner = null
+        refreshConnectionStatus()
+    }
+
+    /** Reads Termux/lane/WARP/Shizuku state and activates the lane when rotation is on. */
+    fun refreshConnectionStatus() {
+        viewModelScope.launch {
+            val st = runCatching { laneManager.status() }.getOrNull()
+            var exitIp = rotator.route.egress?.ip
+            if (st?.ok == true && effectiveRotationOn() && rotator.route.kind != RouteKind.PROXY) {
+                val eg = runCatching { rotator.activateLane() }.getOrNull()
+                if (eg != null) exitIp = eg.ip
+            }
+            _connection.value = _connection.value.copy(
+                laneOk = st?.ok == true,
+                laneMode = st?.mode.orEmpty(),
+                laneScope = st?.warpScope.orEmpty(),
+                exitIp = exitIp,
+                warpTunnelUp = warp.isUp(),
+                vpnConsent = warp.hasConsent(),
+                termuxInstalled = TermuxRelay.installed(app),
+                termuxPermission = TermuxRelay.permissionGranted(app),
+                shizuku = ShizukuShell.describe(app),
+            )
+        }
+    }
+
+    private fun setConnMessage(message: String) {
+        _connection.value = _connection.value.copy(message = message)
+    }
+
+    private fun withConnBusy(initial: String, block: suspend () -> String?) {
+        if (_connection.value.busy) return
+        viewModelScope.launch {
+            _connection.value = _connection.value.copy(busy = true, message = initial)
+            val outcome = runCatching { block() }
+            val message = outcome.getOrElse { "Failed: ${it.message ?: it.javaClass.simpleName}" }
+            _connection.value = _connection.value.copy(busy = false, message = message ?: _connection.value.message)
+            refreshConnectionStatus()
+        }
+    }
+
+    /** Assembles the embedded Termux APK and opens the installer, or the install-permission page. */
+    fun installTermux() {
+        withConnBusy("Staging embedded Termux installer...") {
+            val apk = withContext(Dispatchers.IO) { AssetStager.stageTermux(app) }
+            if (!AssetStager.canRequestInstall(app)) {
+                _installEvent.value = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${app.packageName}"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                "Allow installs from LeakCode, then tap Install Termux again."
+            } else {
+                _installEvent.value = AssetStager.installIntent(app, apk)
+                "Termux installer ready."
+            }
+        }
+    }
+
+    fun consumeInstallEvent() {
+        _installEvent.value = null
+    }
+
+    /** One-time Termux setup: copy allow-external-apps=true command and open Termux to paste it. */
+    fun enableTermuxExternalApps() {
+        val copied = TermuxRelay.copyEnableCommand(app)
+        TermuxRelay.openTermux(app)
+        setConnMessage(
+            if (copied) "Copied the Termux enable command. Paste it in Termux, press enter, then come back."
+            else "Could not copy the Termux setup command.",
+        )
+    }
+
+    fun requestShizukuPermission() {
+        if (!ShizukuShell.installed(app)) {
+            setConnMessage("Shizuku is not installed. Install it once to enable Protect.")
+            return
+        }
+        if (!ShizukuShell.alive()) {
+            ShizukuShell.openShizuku(app)
+            setConnMessage("Shizuku server is not running. Start it in Shizuku, then come back.")
+            return
+        }
+        ShizukuShell.requestPermission { granted ->
+            setConnMessage(if (granted) "Shizuku permission granted." else "Shizuku permission denied.")
+            if (granted) ShizukuShell.ensureBound(app)
+            refreshConnectionStatus()
+        }
+    }
+
+    /** Opens Android's VPN consent dialog for the embedded WARP tunnel. */
+    fun requestVpnConsent() {
+        val intent = warp.consentIntent()
+        if (intent == null) {
+            setConnMessage("VPN consent already granted.")
+            refreshConnectionStatus()
+            return
+        }
+        _installEvent.value = intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        setConnMessage("Allow LeakCode's WARP tunnel, then come back to start the lane.")
+    }
+
+    /** Records the outcome of the Termux RUN_COMMAND runtime permission request. */
+    fun termuxPermissionResult(granted: Boolean) {
+        setConnMessage(
+            if (granted) "Termux relay permission granted. Enable external apps next, then start the lane."
+            else "Termux relay permission denied. Grant com.termux.permission.RUN_COMMAND to continue.",
+        )
+        refreshConnectionStatus()
+    }
+
+    fun openShizuku() {
+        ShizukuShell.openShizuku(app)
+    }
+
+    /** Runs ZappCode's Protect command set through Shizuku. */
+    fun protectDevice() {
+        val strong = _unlimited.value.shield
+        withConnBusy("Applying protection through Shizuku...") {
+            val report = Protect.apply(app, strong = strong)
+            report.summary
+        }
+    }
+
+    /** Starts the Termux lane, applies the selected egress mode and activates the proxy route. */
+    fun startLane() {
+        withConnBusy("Starting Termux lane...") {
+            if (!TermuxRelay.installed(app)) return@withConnBusy "Install Termux first."
+            if (!TermuxRelay.permissionGranted(app)) return@withConnBusy "Grant Termux RUN_COMMAND permission first."
+            if (!laneManager.ensureLane()) {
+                "Lane did not start. Open Termux once, run the copied enable command if needed, then retry."
+            } else {
+                laneManager.applyMode(selectedMode())
+                val eg = if (effectiveRotationOn()) rotator.activateLane() else null
+                if (eg != null) {
+                    "Lane ready (${selectedMode().mode}). Exit ${eg.ip}"
+                } else {
+                    "Lane ready on 127.0.0.1:${TermuxScripts.LANE_PORT}"
+                }
+            }
+        }
+    }
+
+    /** Clears client-side lockouts, provider cooling windows and Termux lane flags. */
+    fun clearLockout() {
+        autoResumeJob?.cancel()
+        autoResumeJob = null
+        autoContinuePending = false
+        val cleared = lockoutStore.clearAll()
+        viewModelScope.launch {
+            runCatching { store.clear(sessionId) }
+            runCatching { laneManager.clearLockout() }
+            _status.value = "Lockout cleared ($cleared active window${if (cleared == 1) "" else "s"})."
+        }
+        setConnMessage("Lockout cleared.")
+        refreshConnectionStatus()
+    }
+
     private fun restoreConversation() {
         val archive = conversationStore.load()
         storedSessions += archive.sessions.filter { it.id.isNotBlank() }
@@ -527,7 +840,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             store = store,
             scope = viewModelScope,
             compactor = Compactor { _, history, window -> compactHistory(history, window) },
-            rotator = if (_rotation.value) rotator else null,
+            rotator = if (effectiveRotationOn()) rotator else null,
             clock = System::currentTimeMillis,
         ).also { runner = it }
     }
@@ -558,42 +871,127 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun setRotationEnabled(enabled: Boolean) {
         _rotation.value = enabled
         prefs.edit().putBoolean(KEY_ROTATE, enabled).apply()
-        if (!enabled) rotator.restoreDirect()
+        val u = _unlimited.value
+        if (u.rotateOnLimit != enabled) {
+            _unlimited.value = u.copy(rotateOnLimit = enabled)
+        }
+        val on = enabled && _unlimited.value.master
+        if (!on) {
+            rotator.restoreDirect()
+        } else {
+            viewModelScope.launch {
+                if (laneManager.status()?.ok == true) rotator.activateLane()
+            }
+        }
         runner = null
         _status.value = if (enabled) {
             "Exit rotation on."
         } else {
-            "Exit rotation off — direct route restored; Clock walls hold instead."
+            "Exit rotation off - direct route restored; Clock walls hold instead."
         }
+        refreshConnectionStatus()
     }
 
     /** Manual rotate from the header; also forgets the old spent exits' hold on the UI. */
     fun rotateNow() {
         if (_busy.value) return
-        viewModelScope.launch {
-            _status.value = "Rotating exit…"
+        withConnBusy("Rotating exit...") {
+            _status.value = "Rotating exit..."
             val res = rotator.rotate()
             _status.value = if (res.ok) {
                 "New exit ${res.ip ?: "?"} (tried ${res.tried})"
             } else {
                 "Rotation failed: ${res.message}"
             }
+            if (res.ok) "New exit ${res.ip ?: "?"} via ${res.proxy ?: "?"}" else "Rotation failed: ${res.message}"
         }
     }
 
     fun send(raw: String) {
+        submit(raw, resetRecovery = true)
+    }
+
+    private fun submit(raw: String, resetRecovery: Boolean) {
         val text = raw.trim()
         if (text.isEmpty() || _busy.value) return
-        lastPrompt = text
+        if (resetRecovery) resetRecoveryState()
+        if (resetRecovery || lastPrompt == null) lastPrompt = text
         append(Kind.USER, text)
         persistCurrent()
         startTurn()
+    }
+
+    private fun resetRecoveryState() {
+        autoContinuePending = false
+        autoContinueCount = 0
+        autoResumeAttempt = 0
+        autoContinueJob?.cancel()
+        autoContinueJob = null
+        autoResumeJob?.cancel()
+        autoResumeJob = null
+    }
+
+    private fun providerIsFree(id: String?): Boolean {
+        val base = _providers.value.firstOrNull { it.id == id }?.baseUrl
+            ?: _form.value.baseUrl
+        return FreeModels.isFreeBase(base)
+    }
+
+    private fun lockoutKeyFor(wall: Wall): String? = when (wall) {
+        is Wall.Clock -> if (providerIsFree(null)) "free-limit" else "usage_limit"
+        else -> LockoutStore.lockoutKeyFor(
+            if (wall is Wall.Down) wall.status else 0,
+            if (wall is Wall.Down) wall.detail else null,
+        )
+    }
+
+    /**
+     * Auto-resume after a final failure (429 after hop budget, exhausted
+     * failover, or transient transport). Mirrors OpenCode Unlimited: clear the
+     * lockout flags, rotate the exit when the lane is up, back off on ZappCode's
+     * wall ladder, then send `continue` for the same turn.
+     */
+    private fun maybeScheduleAutoResume(wall: Wall?): Boolean {
+        val u = _unlimited.value
+        if (!u.master || !u.autoResume) return false
+        if (wall != null && wall !is Wall.Clock && wall !is Wall.Down) return false
+        if (autoResumeAttempt >= MAX_AUTO_RESUMES) return false
+        if (_items.value.none { it.kind == Kind.USER || (it.kind == Kind.ASSISTANT && it.text.isNotBlank()) }) {
+            return false
+        }
+        val rung = autoResumeAttempt
+        autoResumeAttempt++
+        val attemptNumber = autoResumeAttempt
+        val delayMs = WallCore.freeWallLadderMs(rung)
+        autoResumeJob?.cancel()
+        autoResumeJob = viewModelScope.launch {
+            val secs = (delayMs / 1000).coerceAtLeast(1)
+            _status.value = "Recovering in ${secs}s (attempt $attemptNumber/$MAX_AUTO_RESUMES)…"
+            delay(delayMs)
+            autoResumeJob = null
+            if (_busy.value || activeAssistantId != null) return@launch
+            lockoutStore.clearAll()
+            runCatching { laneManager.clearLockout() }
+            if (effectiveRotationOn() && runCatching { laneManager.status() }.getOrNull()?.ok == true) {
+                _status.value = "Rotating exit for recovery (attempt $attemptNumber/$MAX_AUTO_RESUMES)…"
+                val res = runCatching { rotator.rotate() }.getOrNull()
+                if (res?.ok == true && !res.ip.isNullOrBlank()) {
+                    _connection.value = _connection.value.copy(exitIp = res.ip)
+                }
+            }
+            _status.value = null
+            append(Kind.USER, AUTO_CONTINUE_PROMPT)
+            persistCurrent()
+            startTurn()
+        }
+        return true
     }
 
     /** Re-sends the last prompt after an error; drops the failed error/empty reply rows. */
     fun retry() {
         if (_busy.value) return
         if (lastPrompt == null) return
+        resetRecoveryState()
         _items.value = _items.value.filterNot {
             it.kind == Kind.ERROR || (it.kind == Kind.ASSISTANT && it.text.isBlank())
         }
@@ -622,6 +1020,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Stops the active generation, keeping any partial text already streamed. */
     fun stop() {
         if (!_busy.value) return
+        resetRecoveryState()
         val assistantId = activeAssistantId
         interruptActiveTurn()
         val hadText = assistantId != null &&
@@ -708,6 +1107,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Cancels an in-flight turn; returns true when one was actually active. */
     private fun interruptActiveTurn(): Boolean {
+        resetRecoveryState()
         val assistantId = activeAssistantId
         val wasActive = _busy.value || activeJob != null || activeAssistantId != null
         activeAssistantId = null
@@ -752,7 +1152,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             is TurnEvent.Failover -> _status.value =
                 "Switched provider: ${event.from?.let(::providerLabel) ?: "?"} → ${providerLabel(event.to)}"
-            is TurnEvent.Rotating -> _status.value = "Exit metered on ${providerLabel(event.providerId)} — rotating exit…"
+            is TurnEvent.Rotating -> {
+                lockoutStore.record(if (providerIsFree(event.providerId)) "free-limit" else "usage_limit")
+                _status.value = "Exit metered on ${providerLabel(event.providerId)} — rotating exit…"
+            }
             is TurnEvent.Rotated -> _status.value = "New exit ${event.egressIp ?: "?"} — retrying ${providerLabel(event.providerId)}"
             is TurnEvent.RotateFailed -> _status.value = "Rotation failed (${event.message}) — falling back"
             is TurnEvent.RouteRestored ->
@@ -760,14 +1163,49 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is TurnEvent.Compacting -> _status.value = "Compacting conversation…"
             is TurnEvent.Compacted ->
                 _status.value = "Compacted conversation (trimmed ${event.dropped} older messages) — retrying"
+            is TurnEvent.ContinuationNeeded -> {
+                val u = _unlimited.value
+                if (u.master && u.autoContinue) {
+                    autoContinuePending = true
+                    _status.value =
+                        "Output limit reached — sending continue (${autoContinueCount + 1}/$MAX_AUTO_CONTINUES)"
+                }
+            }
             is TurnEvent.Finished -> {
                 flushStreamNow()
-                _status.value = null
+                dropEmptyReply(assistantId)
+                dropThinking()
                 _busy.value = false
                 activeJob = null
                 activeAssistantId = null
-                dropThinking()
-                persistCurrent()
+                autoResumeAttempt = 0
+                val continuePending = autoContinuePending
+                autoContinuePending = false
+                val u = _unlimited.value
+                val canContinue = continuePending && u.master && u.autoContinue &&
+                    autoContinueCount < MAX_AUTO_CONTINUES
+                if (canContinue) {
+                    autoContinueCount++
+                    _status.value =
+                        "Output limit reached — continuing (${autoContinueCount}/$MAX_AUTO_CONTINUES)"
+                    persistCurrent()
+                    autoContinueJob?.cancel()
+                    autoContinueJob = viewModelScope.launch {
+                        delay(AUTO_CONTINUE_DELAY_MS)
+                        autoContinueJob = null
+                        if (_busy.value || activeAssistantId != null) return@launch
+                        append(Kind.USER, AUTO_CONTINUE_PROMPT)
+                        persistCurrent()
+                        startTurn()
+                    }
+                } else {
+                    _status.value = if (continuePending && u.master && u.autoContinue) {
+                        "Auto-continue limit reached ($MAX_AUTO_CONTINUES)."
+                    } else {
+                        null
+                    }
+                    persistCurrent()
+                }
             }
             is TurnEvent.Blocked -> {
                 flushStreamNow()
@@ -782,8 +1220,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     BlockReason.PolicyRefusal -> "The model refused this request."
                     BlockReason.NoProviders -> "No providers configured."
                 }
-                append(Kind.ERROR, msg)
-                persistCurrent()
+                val auto = event.reason == BlockReason.NoProviders && maybeScheduleAutoResume(null)
+                if (!auto) {
+                    append(Kind.ERROR, msg)
+                    persistCurrent()
+                }
             }
             is TurnEvent.Failed -> {
                 flushStreamNow()
@@ -793,24 +1234,29 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 activeAssistantId = null
                 dropEmptyReply(assistantId)
                 dropThinking()
-                val msg = when (val wall = event.wall) {
-                    is Wall.Clock -> "Provider still rate limited — try again shortly."
-                    Wall.Size -> "Conversation is too large for this model's context window."
-                    is Wall.Down -> buildString {
-                        append("Send failed: provider unavailable")
-                        if (wall.status > 0) append(" (HTTP ${wall.status})")
-                        wall.detail?.takeIf { it.isNotBlank() }?.let { append(" — $it") }
+                val wall = event.wall
+                lockoutKeyFor(wall)?.let { lockoutStore.record(it) }
+                val auto = maybeScheduleAutoResume(wall)
+                if (!auto) {
+                    val msg = when (wall) {
+                        is Wall.Clock -> "Provider still rate limited — try again shortly."
+                        Wall.Size -> "Conversation is too large for this model's context window."
+                        is Wall.Down -> buildString {
+                            append("Send failed: provider unavailable")
+                            if (wall.status > 0) append(" (HTTP ${wall.status})")
+                            wall.detail?.takeIf { it.isNotBlank() }?.let { append(" — $it") }
+                        }
+                        Wall.Unauthorized -> "Send failed: provider rejected the API key (401/403)."
+                        is Wall.Policy -> "Send failed: request refused — ${wall.message}"
+                        is Wall.Fatal -> {
+                            val cause = wall.cause
+                            val detail = cause?.message?.takeIf { it.isNotBlank() } ?: cause?.javaClass?.simpleName
+                            "Send failed: unexpected error" + (detail?.let { " — $it" } ?: "")
+                        }
                     }
-                    Wall.Unauthorized -> "Send failed: provider rejected the API key (401/403)."
-                    is Wall.Policy -> "Send failed: request refused — ${wall.message}"
-                    is Wall.Fatal -> {
-                        val cause = wall.cause
-                        val detail = cause?.message?.takeIf { it.isNotBlank() } ?: cause?.javaClass?.simpleName
-                        "Send failed: unexpected error" + (detail?.let { " — $it" } ?: "")
-                    }
+                    append(Kind.ERROR, msg)
+                    persistCurrent()
                 }
-                append(Kind.ERROR, msg)
-                persistCurrent()
             }
         }
     }
@@ -894,6 +1340,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_MODEL = "model_id"
         private const val KEY_KEY = "api_key"
         private const val KEY_ROTATE = "rotation_enabled"
+        private const val KEY_UNLIMITED = "unlimited_master"
+        private const val KEY_AUTO_CONTINUE = "unlimited_auto_continue"
+        private const val KEY_AUTO_RESUME = "unlimited_auto_resume"
+        private const val KEY_FRESH_WARP = "unlimited_fresh_warp"
+        private const val KEY_SHIELD = "unlimited_shield"
+        private const val KEY_EGRESS_MODE = "egress_mode"
+        private const val KEY_CUSTOM_PROXY = "custom_proxy"
+        private const val KEY_CUSTOM_TYPE = "custom_proxy_type"
         private const val KEY_HOLIDAY = "holiday_enabled"
         private const val KEY_SNOW = "holiday_snow"
         private const val KEY_LIGHTS = "holiday_lights"
@@ -906,5 +1360,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private const val STREAM_FLUSH_MS = 50L
         /** ZappCode's FREE_WALL_HOPS_MAX: two fresh-exit hops per wall, then pause. */
         private const val ROTATIONS_PER_TURN = 2
+        private const val MAX_AUTO_CONTINUES = 4
+        private const val MAX_AUTO_RESUMES = 4
+        private const val AUTO_CONTINUE_DELAY_MS = 350L
+        private const val AUTO_CONTINUE_PROMPT = "continue"
     }
 }

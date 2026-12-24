@@ -8,8 +8,9 @@ built-in keyless **Free** models on OpenCode's inference endpoint, or bring your
 own keys to any OpenAI-compatible provider.
 
 > Recovery means: classify the wall, compact context, rotate the exit, hold the
-> prompt, or fail over to another configured provider. LeakCode ships no keys
-> and never rotates identities.
+> prompt, or fail over to another configured provider. LeakCode ships no API
+> keys; optional fresh Cloudflare WARP registrations are created on-device when
+> it rotates an exit and are deleted after the new exit is proven.
 
 ---
 
@@ -17,13 +18,16 @@ own keys to any OpenAI-compatible provider.
 
 **[Download the latest release APK](https://github.com/larplaw/LeakCode/releases/latest)**
 
-The current release is **v1.0.0**, a signed release APK for Android 8.0+ (API 26+).
+The current release is **v1.1.0**, a signed release APK for Android 8.0+ (API 26+).
 You can also browse the [Releases](https://github.com/larplaw/LeakCode/releases)
 page for release notes and assets.
 
-1. Download `LeakCode-v1.0.0.apk`.
+1. Download `LeakCode-v1.1.0.apk`.
 2. Allow installs from unknown apps for your browser or file manager.
 3. Install it on your Android device. Package name: `dev.leakcode`.
+
+The release APK is large (roughly 130 MB or more) because the full universal
+Termux APK is embedded so Termux installs offline with no Play Store dependency.
 
 If you previously installed a debug or locally built copy signed with another
 key, uninstall it first. Release builds use the LeakCode release key.
@@ -34,12 +38,15 @@ key, uninstall it first. Release builds use the LeakCode release key.
 
 | Area | State |
 |---|---|
-| Built-in Free models | 56 keyless models from OpenCode's `opencode.ai/inference/openai/v1` catalog; default `deepseek-v4.1-flash-free`; no `Authorization` header is sent |
+| Built-in Free models | 56 keyless models from OpenCode's `opencode.ai/inference/openai/v1` catalog; default `deepseek-v4.1-flash-free`; no `Authorization` header is sent; handles SSE and non-stream JSON replies |
 | BYOK and custom providers | OpenRouter, Groq, DeepSeek, Cerebras, Together presets plus any custom OpenAI-compatible base URL/model; keys are optional for local servers; keys stay in Keystore-backed encrypted preferences |
-| Streaming chat and recovery | SSE streaming, two-stage proof, classified walls (Clock, Size, Down, Unauthorized, Policy, Fatal), hold and resume, failover across the ordered provider list |
+| Streaming chat and recovery | SSE streaming, finish-reason detection, two-stage proof, classified walls (Clock, Size, Down, Unauthorized, Policy, Fatal), hold and resume, failover across the ordered provider list |
+| OpenCode Unlimited | Master switch plus auto-continue on `finish_reason=length` (up to 4 times), auto-resume after a wall, rotate on usage limits, fresh WARP first, and Shield. Auto-resume clears lockout state, backs off on ZappCode's wall ladder (15s to 240s), rotates, and sends `continue` |
+| Embedded Termux and lane | Full universal Termux APK (113.9 MB) embedded, SHA-256 verified and installed via FileProvider; `zapp_lane` arm64 binary served over loopback to Termux and started through `RUN_COMMAND`; lane listens on `127.0.0.1:41988` |
+| Exit rotation | Fresh Cloudflare WARP registration plus WireGuard tunnel for `com.termux` only, proved through the lane trace; fallback ladder of custom SOCKS5/HTTP proxy, Tor, and clean direct. Mode changes poke the lane to reload immediately; dead routes restore direct |
+| Shizuku Protect | Optional Shizuku user-service shell runs Protect: disable Transsion power killers (RMS only with Shield), whitelist LeakCode and Termux from Doze, active standby bucket, allow background activity |
 | Compaction | 85 percent trigger and `Size` retry use deterministic sliding-window trimming to about 60 percent of the active model's window; failover recomputes the ratio for the target provider's window |
 | Stop and cancel | The send button becomes Stop during a reply and cancels the OkHttp call, keeping partial text |
-| Exit rotator | On a Clock wall, burn the metered exit, rotate through public HTTP proxy lists, prove the candidate through the routed client, and retry the same provider; dead proxy routes restore direct |
 | Sessions | Auto-save to app-private `files/conversations.json` (newest 50, atomic replace); drawer lists chats with New chat, Clear current chat, and Delete; search spans every saved session |
 | Multi-provider management | Settings lists providers in failover order with Add, Edit, Up, Down, Make primary, and Remove; the model picker promotes a matching profile and preserves its key |
 | Interface | Black glass, brand red and white, red L branding, gentle seasonal effects with a Performance mode fallback |
@@ -60,17 +67,24 @@ key, uninstall it first. Release builds use the LeakCode release key.
   searches the active transcript and all saved sessions.
 - **Stop:** while a reply is streaming, the send button becomes Stop and aborts
   the request.
-- **Exit rotation:** on by default. Toggle it in the provider dialog under
-  *Rotate exit on a metered wall*. The top-bar action rotates manually. Free
-  usage limits are tied to the exit address, so a 429 or Clock wall rotates the
-  exit or holds until the stated window when rotation is disabled.
+- **OpenCode Unlimited:** Settings > OpenCode Unlimited controls auto-continue,
+  auto-resume, rotation on usage limits, fresh WARP first, Shield, and the
+  egress mode (`warp`, `custom`, `tor`, `clean`). Custom mode takes a
+  `host:port` proxy and SOCKS5 or HTTP type.
+- **Connection setup:** Settings > Connection & recovery walks through Install
+  Termux, Allow relay, Enable external apps, Allow WARP VPN, and Start / restart
+  lane, then optional Allow Shizuku and Protect device. Uninstall any other
+  Termux first because the embedded installer uses the same `com.termux`
+  package.
+- **Exit rotation:** on by default while OpenCode Unlimited is on. The top-bar
+  action rotates manually. Free usage limits are tied to the exit address, so a
+  429 or Clock wall rotates through fresh WARP, custom, Tor, and clean exits,
+  then holds or auto-resumes.
 
 ### Not implemented yet
 
 These are not claimed as working:
 
-- **WARP/WireGuard or Tor exit lanes.** The rotator uses public HTTP proxy lists
-  only.
 - **Export/import or cloud sync of sessions.** The archive is local JSON only.
 - **Process-death turn resume.** `TurnState` is in memory; chat transcripts
   persist, active holds and in-flight turns do not.
@@ -79,6 +93,8 @@ These are not claimed as working:
 - **Steer or queue during a turn.** Chat is single-flight.
 - **Separate Providers screen or live breaker inspector.** Provider management
   lives in Settings.
+- **Bundled Shizuku.** Protect requires the Shizuku app and its server running;
+  LeakCode only binds the user service after you grant permission.
 
 ---
 
@@ -95,9 +111,15 @@ These are not claimed as working:
   `files/conversations.json`. No backup is allowed (`android:allowBackup="false"`).
   Export, import, and app lock are not implemented.
 - Network traffic goes to your configured provider endpoints, the built-in
-  OpenCode inference endpoint, and the public HTTP proxy lists used by the exit
-  rotator. Custom endpoints may use HTTP (for example a local server); prefer
-  HTTPS for remote providers.
+  OpenCode inference endpoint, Cloudflare's WARP registration API and trace
+  endpoint when fresh WARP rotation runs, the lane's Tor/custom exits when you
+  select them, and the local loopback lane at `127.0.0.1:41988`. Custom
+  endpoints may use HTTP (for example a local server); prefer HTTPS for remote
+  providers.
+- The lane binary is served from a loopback-only payload server on a random
+  port with a 60 second lifetime and at most 8 connections. Fresh WARP
+  credentials live in app-private preferences; old registrations are deleted
+  after a new exit is proven.
 
 ---
 
@@ -146,12 +168,16 @@ app/src/main/java/dev/leakcode/
   ui/settings/SettingsScreen.kt settings, provider list and failover order, credits
   ui/theme/                    black-glass theme, icons, glass text fields
   ui/effects/                  seasonal effects and performance gating
-  core/recovery/               RecoveryEngine, Classifier, HealthPool, Breaker, Wall
-  core/rotator/                Rotator, ProxyRotator, BurnedSet, TraceParser, ProxyFeed
+  core/recovery/               RecoveryEngine, Classifier, HealthPool, Breaker, Wall, WallCore, LockoutStore
+  core/rotator/                Rotator, ProxyRotator, LaneRotator, BurnedSet, TraceParser, ProxyFeed
+  core/egress/                 Embedded Termux relay, payload server, lane manager, Cloudflare WARP register, WireGuard config, WarpController
+  core/shizuku/                ShizukuShell, UserServiceHost, Protect, ProtectCommands, IUserService AIDL
   core/provider/               ProviderAdapter, OpenAiCompatAdapter, FreeModels, ProviderProfiles
   core/compact/                TokenEstimator, HistoryCompactor
   core/session/                ConversationStore (JSON session archive)
-  core/agent/TurnRunner.kt     decision loop, proof, compaction, failover, rotation, cancel
+  core/agent/TurnRunner.kt     decision loop, proof, compaction, failover, rotation, cancel, continuation
+  src/main/assets/termux/      embedded universal Termux APK split into 3 parts
+  src/main/assets/lane/        embedded zapp_lane arm64 binary
 ```
 
 ---
