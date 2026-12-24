@@ -69,6 +69,7 @@ jobs:
           cp "$APK" "LeakCode-$TAG.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "LeakCode-$TAG.apk" --clobber
+            gh release edit "$TAG" --notes-file docs/RELEASE_NOTES.md
           else
             gh release create "$TAG" "LeakCode-$TAG.apk" \
               --target "$GITHUB_SHA" \

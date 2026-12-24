@@ -99,6 +99,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -118,6 +119,9 @@ import dev.leakcode.core.provider.FreeModels
 import dev.leakcode.core.provider.ModelInfo
 import dev.leakcode.core.provider.OpenAiCompatAdapter
 import dev.leakcode.core.provider.Role
+import dev.leakcode.ui.EngineSetupScreen
+import dev.leakcode.ui.EngineSplashScreen
+import dev.leakcode.ui.WelcomeScreen
 import dev.leakcode.ui.appVersionName
 import dev.leakcode.ui.effects.Holiday
 import dev.leakcode.ui.effects.SendSparkle
@@ -152,6 +156,7 @@ private enum class AppTab(val label: String) {
 @Composable
 fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val welcomeSeen by vm.welcomeSeen.collectAsState()
+    val enginePaired by vm.enginePaired.collectAsState()
     val messages by vm.items.collectAsState()
     val status by vm.status.collectAsState()
     val busy by vm.busy.collectAsState()
@@ -205,6 +210,16 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
 
     if (!welcomeSeen) {
         WelcomeGate(vm)
+        return
+    }
+
+    if (!connection.checked) {
+        EngineSplashScreen()
+        return
+    }
+
+    if (!connection.engineReady || !enginePaired) {
+        EngineSetupGate(vm)
         return
     }
 
@@ -420,7 +435,39 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
 
 @Composable
 private fun WelcomeGate(vm: ChatViewModel) {
-    dev.leakcode.ui.WelcomeScreen(onContinue = vm::completeWelcome)
+    val uriHandler = LocalUriHandler.current
+    WelcomeScreen(
+        onContinue = vm::completeWelcome,
+        onOpenCommunity = {
+            runCatching { uriHandler.openUri("https://github.com/larplaw/LeakCode") }
+        },
+    )
+}
+
+@Composable
+private fun EngineSetupGate(vm: ChatViewModel) {
+    val connection by vm.connection.collectAsState()
+    val unlimited by vm.unlimited.collectAsState()
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> vm.termuxPermissionResult(granted) }
+    EngineSetupScreen(
+        connection = connection,
+        unlimited = unlimited,
+        onRefresh = vm::refreshConnectionStatus,
+        onInstallTermux = vm::installTermux,
+        onEnableExternalApps = vm::enableTermuxExternalApps,
+        onRequestTermuxPermission = {
+            permissionLauncher.launch(TermuxScripts.RUN_COMMAND_PERMISSION)
+        },
+        onRequestVpnConsent = vm::requestVpnConsent,
+        onStartEngine = vm::startEngineSetup,
+        onShizukuPermission = vm::requestShizukuPermission,
+        onOpenShizuku = vm::openShizuku,
+        onGetShizuku = vm::openShizukuDownload,
+        onProtect = vm::protectDevice,
+        onOpenChat = vm::completeEngineSetup,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

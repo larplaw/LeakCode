@@ -89,7 +89,7 @@ object TermuxScripts {
 
     val ENABLE_EXTERNAL_APPS: String = sh(
         """
-        mkdir -p ~/.termux; touch ~/.termux/termux.properties; grep -qx allow-external-apps=true ~/.termux/termux.properties 2>/dev/null || echo allow-external-apps=true >> ~/.termux/termux.properties; echo 'ZAPP: Termux will now accept commands from ZAPP'; termux-reload-settings
+        mkdir -p ~/.termux; touch ~/.termux/termux.properties; grep -qx allow-external-apps=true ~/.termux/termux.properties 2>/dev/null || echo allow-external-apps=true >> ~/.termux/termux.properties; echo 'LeakCode: Termux will now accept commands from LeakCode'; termux-reload-settings
         """,
     )
 

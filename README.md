@@ -53,7 +53,15 @@ key, uninstall it first. Release builds use the LeakCode release key.
 
 ### Using LeakCode
 
-- **First launch:** the app starts on the built-in keyless Free model. No key is
+- **First launch, pair the engine first:** a standard-user card opens first,
+  then the pairing gate checks the engine. LeakCode stages and installs its
+  embedded Termux APK, asks for Termux `RUN_COMMAND`, copies the one-line
+  external-apps setup, pairs Shizuku and applies Protect, asks for WARP VPN
+  consent, and starts the lane with a fresh WARP exit. Chat unlocks only when
+  Termux, the lane, Shizuku Protect and (while WARP rotation is on) VPN consent
+  are all paired, so free models, rotation and auto-resume work from the first
+  message.
+- **Chat:** the app starts on the built-in keyless Free model. No key is
   required for Free models.
 - **Model picker:** tap the model row to search and switch between the Free
   catalog, favorites, BYOK preset catalogs, and a custom model id for the current
@@ -71,11 +79,12 @@ key, uninstall it first. Release builds use the LeakCode release key.
   auto-resume, rotation on usage limits, fresh WARP first, Shield, and the
   egress mode (`warp`, `custom`, `tor`, `clean`). Custom mode takes a
   `host:port` proxy and SOCKS5 or HTTP type.
-- **Connection setup:** Settings > Connection & recovery walks through Install
-  Termux, Allow relay, Enable external apps, Allow WARP VPN, and Start / restart
-  lane, then optional Allow Shizuku and Protect device. Uninstall any other
-  Termux first because the embedded installer uses the same `com.termux`
-  package.
+- **Connection setup:** the same steps live in Settings > Connection & recovery
+  for re-pairing later: Install Termux, Allow relay, Enable external apps,
+  Allow WARP VPN, Start / restart lane, then Allow Shizuku and Protect device.
+  Uninstall any other Termux first because the embedded installer uses the same
+  `com.termux` package. If the lane, Termux pairing or Shizuku drops later,
+  LeakCode returns to the pairing gate until the engine is live again.
 - **Exit rotation:** on by default while OpenCode Unlimited is on. The top-bar
   action rotates manually. Free usage limits are tied to the exit address, so a
   429 or Clock wall rotates through fresh WARP, custom, Tor, and clean exits,

@@ -6,6 +6,14 @@ stack, OpenCode Unlimited auto-recovery, and Shizuku Protect.
 
 ## Highlights
 
+- **Engine-first onboarding.** First launch opens on a standard-user card,
+  then a pairing gate modeled on ZappCode. LeakCode embeds and installs Termux,
+  requests `RUN_COMMAND`, copies the one-line external-apps setup, pairs
+  Shizuku and applies Protect, requests WARP VPN consent, and starts the lane
+  with a fresh WARP exit. Chat unlocks only after Termux, the lane, Shizuku
+  Protect and WARP consent are paired, so the app no longer drops you into a
+  chat before its engine is ready. The gate returns automatically if the lane
+  or pairing drops later.
 - **OpenCode Unlimited recovery.** A master switch plus granular toggles for
   auto-continue on token exhaustion (`finish_reason=length`), auto-resume after
   a wall, rotation on usage limits, fresh WARP first, and Shield.
@@ -53,16 +61,17 @@ stack, OpenCode Unlimited auto-recovery, and Shizuku Protect.
 If you previously installed a debug build signed with a different key, uninstall
 it first. Release builds are signed with the LeakCode release key.
 
-After installing, open Settings, Connection & recovery, then follow the setup
-buttons in order:
+After installing, the app walks through the pairing gate in order:
 
 1. Install Termux (uninstall any other Termux first).
 2. Allow relay (grant Termux RUN_COMMAND).
-3. Enable external apps (copies the setup command and opens Termux; paste it
-   once).
-4. Allow WARP VPN (Android VPN consent dialog).
-5. Start or restart lane.
-6. Optional: Allow Shizuku and Protect device.
+3. Copy and paste the one-line external-apps setup in Termux, then come back.
+4. Pair Shizuku and apply Protect (or install/start Shizuku if needed).
+5. Allow WARP VPN (Android VPN consent dialog).
+6. Start the engine; the lane comes up and a fresh WARP exit is proved.
+7. Tap Continue to chat once every step is paired.
+
+The same controls remain in Settings > Connection & recovery for re-pairing.
 
 ## Known limits
 

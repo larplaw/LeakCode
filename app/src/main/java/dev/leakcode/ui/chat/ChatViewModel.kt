@@ -21,6 +21,7 @@ import dev.leakcode.core.agent.TurnEvent
 import dev.leakcode.core.agent.TurnRunner
 import dev.leakcode.core.compact.HistoryCompactor
 import dev.leakcode.core.egress.AssetStager
+import dev.leakcode.core.egress.EngineGate
 import dev.leakcode.core.egress.EgressMode
 import dev.leakcode.core.egress.LaneManager
 import dev.leakcode.core.egress.LaneStatus
@@ -120,6 +121,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Live status of embedded Termux, lane, WARP and Shizuku. */
     data class ConnectionStatus(
+        val checked: Boolean = false,
         val busy: Boolean = false,
         val laneOk: Boolean = false,
         val laneMode: String = "",
@@ -130,6 +132,10 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         val termuxInstalled: Boolean = false,
         val termuxPermission: Boolean = false,
         val shizuku: String = "",
+        val shizukuState: String = "",
+        val protectApplied: Boolean = false,
+        val protectSummary: String = "",
+        val engineReady: Boolean = false,
         val message: String = "",
     )
 
@@ -176,6 +182,10 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private val _welcomeSeen = MutableStateFlow(prefs.getBoolean(KEY_WELCOME, false))
     val welcomeSeen: StateFlow<Boolean> = _welcomeSeen.asStateFlow()
+
+    /** True once the user finishes first-run pairing with Termux and Shizuku. */
+    private val _enginePaired = MutableStateFlow(prefs.getBoolean(KEY_ENGINE_PAIRED, false))
+    val enginePaired: StateFlow<Boolean> = _enginePaired.asStateFlow()
 
     private val _recentSearches = MutableStateFlow(loadRecentSearches())
     val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
@@ -330,6 +340,14 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     fun completeWelcome() {
         prefs.edit().putBoolean(KEY_WELCOME, true).apply()
         _welcomeSeen.value = true
+    }
+
+    /** Leaves the pairing gate only when Termux, lane, Shizuku and Protect are all live. */
+    fun completeEngineSetup() {
+        if (!_connection.value.engineReady) return
+        prefs.edit().putBoolean(KEY_ENGINE_PAIRED, true).apply()
+        _enginePaired.value = true
+        refreshConnectionStatus()
     }
 
     private fun loadRecentSearches(): List<String> =
@@ -531,21 +549,44 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     fun refreshConnectionStatus() {
         viewModelScope.launch {
             val st = runCatching { laneManager.status() }.getOrNull()
-            var exitIp = rotator.route.egress?.ip
-            if (st?.ok == true && effectiveRotationOn() && rotator.route.kind != RouteKind.PROXY) {
+            val laneOk = st?.ok == true
+            var exitIp = if (laneOk) rotator.route.egress?.ip else null
+            if (laneOk && effectiveRotationOn() && rotator.route.kind != RouteKind.PROXY) {
                 val eg = runCatching { rotator.activateLane() }.getOrNull()
                 if (eg != null) exitIp = eg.ip
             }
+            val termuxInstalled = TermuxRelay.installed(app)
+            val termuxPermission = TermuxRelay.permissionGranted(app)
+            val vpnConsent = warp.hasConsent()
+            val shizukuState = ShizukuShell.state(app)
+            val shizukuReady = shizukuState == ShizukuShell.State.READY
+            val protectApplied = prefs.getBoolean(KEY_PROTECT_APPLIED, false)
+            val u = _unlimited.value
+            val needsVpn = EngineGate.needsVpn(u.master, u.rotateOnLimit, u.egressMode)
+            val ready = EngineGate.engineReady(
+                termuxInstalled = termuxInstalled,
+                termuxPermission = termuxPermission,
+                laneOk = laneOk,
+                shizukuReady = shizukuReady,
+                protectApplied = protectApplied,
+                vpnConsent = vpnConsent,
+                needsVpn = needsVpn,
+            )
             _connection.value = _connection.value.copy(
-                laneOk = st?.ok == true,
+                checked = true,
+                laneOk = laneOk,
                 laneMode = st?.mode.orEmpty(),
                 laneScope = st?.warpScope.orEmpty(),
                 exitIp = exitIp,
                 warpTunnelUp = warp.isUp(),
-                vpnConsent = warp.hasConsent(),
-                termuxInstalled = TermuxRelay.installed(app),
-                termuxPermission = TermuxRelay.permissionGranted(app),
+                vpnConsent = vpnConsent,
+                termuxInstalled = termuxInstalled,
+                termuxPermission = termuxPermission,
                 shizuku = ShizukuShell.describe(app),
+                shizukuState = shizukuState.name,
+                protectApplied = protectApplied,
+                protectSummary = prefs.getString(KEY_PROTECT_SUMMARY, "") ?: "",
+                engineReady = ready,
             )
         }
     }
@@ -591,7 +632,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         val copied = TermuxRelay.copyEnableCommand(app)
         TermuxRelay.openTermux(app)
         setConnMessage(
-            if (copied) "Copied the Termux enable command. Paste it in Termux, press enter, then come back."
+            if (copied) "Copied the one-line Termux command. Paste it in Termux, press enter, then come back."
             else "Could not copy the Termux setup command.",
         )
     }
@@ -638,11 +679,35 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         ShizukuShell.openShizuku(app)
     }
 
+    /** Opens the Shizuku install page when the helper app is missing. */
+    fun openShizukuDownload() {
+        val market = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("market://details?id=${ShizukuShell.PACKAGE}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val web = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://shizuku.rikka.app/download/"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val opened = runCatching { app.startActivity(market) }.isSuccess ||
+            runCatching { app.startActivity(web) }.isSuccess
+        setConnMessage(
+            if (opened) "Install Shizuku, start its server, then come back to pair it."
+            else "Could not open the Shizuku download page.",
+        )
+    }
+
     /** Runs ZappCode's Protect command set through Shizuku. */
     fun protectDevice() {
         val strong = _unlimited.value.shield
         withConnBusy("Applying protection through Shizuku...") {
             val report = Protect.apply(app, strong = strong)
+            if (report.ok) {
+                prefs.edit()
+                    .putBoolean(KEY_PROTECT_APPLIED, true)
+                    .putString(KEY_PROTECT_SUMMARY, report.summary)
+                    .apply()
+            }
             report.summary
         }
     }
@@ -663,6 +728,60 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                     "Lane ready on 127.0.0.1:${TermuxScripts.LANE_PORT}"
                 }
             }
+        }
+    }
+
+    /**
+     * First-run engine pairing: ensures the embedded Termux lane is up, applies
+     * the selected egress mode, proves an exit, and registers a fresh WARP
+     * identity when WARP mode is active. Chat stays gated until this succeeds,
+     * Shizuku Protect is applied, and the WARP VPN has consent.
+     */
+    fun startEngineSetup() {
+        if (_connection.value.busy) return
+        viewModelScope.launch {
+            _connection.value = _connection.value.copy(busy = true, message = "Starting the engine...")
+            val outcome = runCatching { startEngineInternal() }
+            val message = outcome.getOrElse {
+                "Engine start failed: ${it.message ?: it.javaClass.simpleName}"
+            }
+            _connection.value = _connection.value.copy(busy = false, message = message)
+            refreshConnectionStatus()
+        }
+    }
+
+    private suspend fun startEngineInternal(): String {
+        if (!TermuxRelay.installed(app)) return "Install Termux first."
+        if (!TermuxRelay.permissionGranted(app)) {
+            return "Allow LeakCode to run commands in Termux first."
+        }
+        var mode = selectedMode()
+        if (mode.mode == EgressMode.MODE_CUSTOM && mode.customProxy.isBlank()) {
+            mode = EgressMode(mode = EgressMode.MODE_WARP, warpScope = EgressMode.SCOPE_ISOLATED)
+        }
+        if (effectiveRotationOn() && mode.mode == EgressMode.MODE_WARP && !warp.hasConsent()) {
+            return "Allow the WARP VPN consent dialog first."
+        }
+        _connection.value = _connection.value.copy(message = "Starting the Termux lane...")
+        if (!laneManager.ensureLane()) {
+            return "Lane did not answer. Paste the one-line command in Termux, then come back and retry."
+        }
+        _connection.value = _connection.value.copy(message = "Applying ${mode.mode} lane mode...")
+        if (!laneManager.applyMode(mode)) return "Could not apply ${mode.mode} lane mode."
+        _connection.value = _connection.value.copy(message = "Proving the lane exit...")
+        var egress = runCatching { rotator.activateLane() }.getOrNull()
+        if (effectiveRotationOn() && mode.mode == EgressMode.MODE_WARP) {
+            _connection.value = _connection.value.copy(message = "Registering a fresh WARP exit...")
+            runCatching { rotator.rotate() }
+            // rotate() restores direct on failure; always re-pin provider calls to the lane.
+            val laneEgress = runCatching { rotator.activateLane() }.getOrNull()
+            if (laneEgress != null) egress = laneEgress
+        }
+        val ip = egress?.ip
+        return if (ip.isNullOrBlank()) {
+            "Engine running on lane ${mode.mode}, exit not proven yet."
+        } else {
+            "Engine running. Exit $ip via ${mode.mode}."
         }
     }
 
@@ -1354,6 +1473,9 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         private const val KEY_SOUNDS = "holiday_sounds"
         private const val KEY_PERFORMANCE = "performance_mode"
         private const val KEY_WELCOME = "welcome_seen"
+        private const val KEY_ENGINE_PAIRED = "engine_paired"
+        private const val KEY_PROTECT_APPLIED = "protect_applied"
+        private const val KEY_PROTECT_SUMMARY = "protect_summary"
         private const val KEY_RECENT_SEARCHES = "recent_searches"
         private const val KEY_FAVORITE_MODELS = "favorite_models"
         private const val MAX_RECENT_SEARCHES = 8

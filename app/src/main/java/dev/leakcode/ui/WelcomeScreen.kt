@@ -1,7 +1,10 @@
 package dev.leakcode.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -19,11 +23,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.leakcode.ui.theme.LeakRadius
@@ -32,11 +34,15 @@ import dev.leakcode.ui.theme.LocalPerformanceMode
 import dev.leakcode.ui.theme.glassBorder
 
 /**
- * First-launch welcome: pure-black minimal screen with the LeakCode wordmark,
- * playful tagline, one way forward, and attribution.
+ * First-launch standard-user card, modeled on ZappCode's onboarding: a dark
+ * glass sheet on pure black with the wordmark, the free promise, one way
+ * forward, and a community link. No account or subscription is requested.
  */
 @Composable
-fun WelcomeScreen(onContinue: () -> Unit) {
+fun WelcomeScreen(
+    onContinue: () -> Unit,
+    onOpenCommunity: () -> Unit = {},
+) {
     val performance = LocalPerformanceMode.current
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -45,67 +51,142 @@ fun WelcomeScreen(onContinue: () -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .systemBarsPadding(),
+                .systemBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                    .glassBorder(cornerRadius = LeakRadius, shine = !performance)
+                    .background(Color(0xFF0D0D0D), MaterialTheme.shapes.medium)
+                    .padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassBorder(cornerRadius = LeakRadius, shine = false)
+                        .background(Color.Black, MaterialTheme.shapes.medium)
+                        .padding(horizontal = 12.dp, vertical = 26.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "L E A K C O D E",
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 3.sp,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "STANDARD USER",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 3.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                Spacer(Modifier.height(18.dp))
                 Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(color = Color.White)) { append("Leak") }
-                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) { append("Code") }
-                    },
-                    fontSize = 48.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-1).sp,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    "i code 4 u my boo boo bear",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "lean worldwild",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Free models built in · no API key needed",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "free · no account · no subscription",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(36.dp))
+                Spacer(Modifier.height(18.dp))
+
+                WelcomeBullet("unlimited chats on this phone")
+                WelcomeBullet("your own rotation, your own address")
+                WelcomeBullet("nothing leaves this device")
+
+                Spacer(Modifier.height(22.dp))
                 Button(
                     onClick = onContinue,
                     shape = MaterialTheme.shapes.medium,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color.Black,
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = LeakTapTarget)
                         .glassBorder(cornerRadius = LeakRadius, shine = !performance),
                 ) {
-                    Text("Get started", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Continue",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
-                Spacer(Modifier.height(24.dp))
+
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassBorder(cornerRadius = LeakRadius, shine = false)
+                        .background(Color(0xFF151515), MaterialTheme.shapes.medium)
+                        .clickable(onClick = onOpenCommunity)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "LEAKCODE ON GITHUB",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.8.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            "updates · guides · new builds",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        "›",
+                        fontSize = 20.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
                 Text(
-                    "Developed by @smugglingbitcoins on Discord / @larplaw on GitHub",
+                    "Built by @smugglingbitcoins (Discord) and @larplaw (GitHub)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun WelcomeBullet(text: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(end = 12.dp)
+                .background(Color.White, MaterialTheme.shapes.extraSmall)
+                .padding(2.5.dp),
+        )
+        Text(
+            text = text,
+            fontSize = 14.sp,
+            color = Color.White.copy(alpha = 0.88f),
+        )
     }
 }
