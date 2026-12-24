@@ -114,18 +114,18 @@ class LaneRotatorTest {
             when (mode) {
                 "old" -> "104.28.10.1"
                 "custom" -> "104.28.10.1" // same burned address
-                "tor" -> "104.28.40.4"
-                else -> "104.28.50.5"
+                "tor" -> "104.29.40.4"
+                else -> "104.30.50.5"
             }
         }
         val rotator = rotator(bridge)
         val result = rotator.rotate()
         assertTrue(result.ok)
-        assertEquals("104.28.40.4", result.ip)
+        assertEquals("104.29.40.4", result.ip)
         assertEquals("lane:tor", result.proxy)
         assertEquals(listOf("custom", "tor"), bridge.applied)
         assertEquals(RouteKind.PROXY, rotator.route.kind)
-        assertEquals("104.28.40.4", rotator.route.egress?.ip)
+        assertEquals("104.29.40.4", rotator.route.egress?.ip)
     }
 
     @Test fun `all burned modes restore direct and report failure`() = runBlocking {
@@ -159,15 +159,15 @@ class LaneRotatorTest {
         installDispatcher(bridge) { mode ->
             when (mode) {
                 "old" -> "104.28.10.1"
-                "custom" -> "104.28.60.6"
-                else -> "104.28.70.7"
+                "custom" -> "104.29.60.6"
+                else -> "104.30.70.7"
             }
         }
         val rotator = rotator(bridge)
         rotator.freshWarpEnabled = false
         val first = rotator.rotate(attempts = 1)
         assertTrue(first.ok)
-        assertEquals("104.28.60.6", first.ip)
+        assertEquals("104.29.60.6", first.ip)
         assertEquals("lane:custom", first.proxy)
         assertTrue(bridge.applied.contains("custom"))
         assertNotNull(rotator.route.egress)
