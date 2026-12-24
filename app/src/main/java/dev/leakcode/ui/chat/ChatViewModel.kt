@@ -64,7 +64,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-class ChatViewModel(app: Application) : AndroidViewModel(app) {
+class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
 
     enum class Kind { USER, ASSISTANT, THINKING, ERROR }
 
@@ -975,7 +975,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             if (effectiveRotationOn() && runCatching { laneManager.status() }.getOrNull()?.ok == true) {
                 _status.value = "Rotating exit for recovery (attempt $attemptNumber/$MAX_AUTO_RESUMES)…"
                 val res = runCatching { rotator.rotate() }.getOrNull()
-                if (res?.ok == true && !res.ip.isNullOrBlank()) {
+                if (res != null && res.ok && !res.ip.isNullOrBlank()) {
                     _connection.value = _connection.value.copy(exitIp = res.ip)
                 }
             }
