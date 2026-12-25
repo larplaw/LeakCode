@@ -19,9 +19,10 @@ private class NamedTunnel(private val tunnelName: String) : Tunnel {
 
 /**
  * Owns the app's WireGuard WARP tunnel through WireGuard's GoBackend. The
- * tunnel config includes only com.termux, so the Termux lane rides the fresh
- * WARP identity while LeakCode's own sockets stay direct (Android always
- * excludes the VPN app's uid from its own tun).
+ * tunnel config includes only the lane UID(s): the same-signature companion
+ * package when installed, and Termux as the embedded fallback. LeakCode's own
+ * sockets stay direct (Android always excludes the VPN app's uid from its own
+ * tun).
  */
 class WarpController(context: Context) {
     private val appContext = context.applicationContext
@@ -57,10 +58,17 @@ class WarpController(context: Context) {
 
     fun isUp(): Boolean = activeTunnel != null
 
+    /** Companion lane UID when installed, plus installed Termux for the fallback. */
+    private fun laneApplications(): List<String> = buildList {
+        if (CompanionLane.installed(appContext)) add(CompanionLane.PACKAGE)
+        if (TermuxRelay.installed(appContext)) add(WarpConfigBuilder.TERMUX_PACKAGE)
+        if (isEmpty()) add(WarpConfigBuilder.TERMUX_PACKAGE)
+    }
+
     /** Brings up [next], replacing any active tunnel. Returns true when WireGuard reports UP. */
     suspend fun bringUp(next: WarpIdentity): Boolean = withContext(Dispatchers.IO) {
         val config = try {
-            WarpConfigBuilder.build(next)
+            WarpConfigBuilder.build(next, laneApplications())
         } catch (t: Throwable) {
             Log.w(TAG, "WARP config build failed: $t")
             return@withContext false

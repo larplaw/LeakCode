@@ -93,7 +93,7 @@ fun WelcomeScreen(
 
                 Spacer(Modifier.height(18.dp))
                 Text(
-                    text = "free · no account · no subscription",
+                    text = "local access · no account · no payment",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -101,9 +101,9 @@ fun WelcomeScreen(
                 )
                 Spacer(Modifier.height(18.dp))
 
-                WelcomeBullet("unlimited chats on this phone")
+                WelcomeBullet("LeakCode Access unlocked on this phone")
                 WelcomeBullet("your own rotation, your own address")
-                WelcomeBullet("nothing leaves this device")
+                WelcomeBullet("nothing leaves this device without your action")
 
                 Spacer(Modifier.height(22.dp))
                 Button(

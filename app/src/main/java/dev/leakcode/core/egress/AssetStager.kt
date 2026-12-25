@@ -2,6 +2,7 @@ package dev.leakcode.core.egress
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
@@ -24,11 +25,52 @@ object AssetStager {
     const val TERMUX_SHA256 = "e6265a57eb5ca363808488e3b01955958bed93bc0c8a0d281849b363b11027ec"
     const val LANE_ASSET = "lane/zapp_lane"
     const val LANE_BYTES = 420_120
+    const val COMPANION_ASSET = "companion/lane.apk"
+    const val COMPANION_PACKAGE = "dev.leakcode.lane"
 
     @Synchronized
     fun laneBytes(ctx: Context): ByteArray? = runCatching {
         ctx.assets.open(LANE_ASSET).use { it.readBytes() }.takeIf { it.size == LANE_BYTES }
     }.getOrNull()
+
+    /** Stages the embedded companion lane APK after checking its package/version. */
+    @Synchronized
+    fun stageCompanion(ctx: Context): File {
+        val dir = File(ctx.cacheDir, "install").apply { mkdirs() }
+        val apk = File(dir, "leakcode-lane.apk")
+        if (apk.isFile && validCompanion(ctx, apk)) return apk
+        val bytes = ctx.assets.open(COMPANION_ASSET).use { it.readBytes() }
+        if (bytes.isEmpty()) throw IllegalStateException("embedded companion lane is empty")
+        apk.writeBytes(bytes)
+        if (!validCompanion(ctx, apk)) {
+            runCatching { apk.delete() }
+            throw IllegalStateException("embedded companion lane failed its package check")
+        }
+        return apk
+    }
+
+    private fun validCompanion(ctx: Context, apk: File): Boolean = runCatching {
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ctx.packageManager.getPackageArchiveInfo(
+                apk.absolutePath,
+                PackageManager.PackageInfoFlags.of(0),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            ctx.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
+        }
+        if (info == null) {
+            false
+        } else {
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            info.packageName == COMPANION_PACKAGE && code >= CompanionLane.MIN_VERSION_CODE
+        }
+    }.getOrDefault(false)
 
     @Synchronized
     fun stageTermux(ctx: Context): File {

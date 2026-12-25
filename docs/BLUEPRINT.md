@@ -5,8 +5,10 @@
 Android client for a coding agent, built around a **provider-failover recovery engine**
 with a black-glass red/white UI. No leaked keys, no shared credentials: use the
 built-in keyless **Free** models or bring your own key to any OpenAI-compatible
-provider. Exit rotation uses public HTTP proxy lists; **WARP/WireGuard and Tor
-lanes are not ported yet** (`docs/ROTATOR.md`).
+provider. The current V2 app routes provider calls through a companion-first
+loopback lane (embedded Termux fallback), rotates exits with fresh Cloudflare
+WARP/WireGuard, custom proxy, Tor or clean modes, and exposes a token-gated
+loopback WebUI (see `docs/ROTATOR.md`).
 
 ---
 
@@ -15,17 +17,20 @@ lanes are not ported yet** (`docs/ROTATOR.md`).
 | | |
 |---|---|
 | Platform | Android 8.0+ (API 26), Kotlin + Jetpack Compose |
-| Current transport | Direct provider calls over HTTPS/SSE (OpenAI-compatible); hosted server / local Termux modes are future design |
+| Transport | Companion lane service (`dev.leakcode.lane`) on `127.0.0.1:41988` with embedded Termux fallback; direct provider calls when the lane is off |
 | Core differentiator | A recovery engine that classifies every failure and reacts correctly instead of showing a red error |
 | Providers | Built-in keyless Free catalog (OpenCode inference endpoint) plus user-added BYOK/custom OpenAI-compatible profiles in failover order |
+| Local surfaces | Token-gated loopback WebUI (`127.0.0.1:41990`), setup QR import/share (no keys), GitHub release update check, AMOLED and UI-scale display controls |
 | Telemetry | None. Session transcripts stay in the app's local JSON archive; provider profiles/keys stay in encrypted prefs. |
 
 Current implementation snapshot: streaming chat with Stop/cancel, searchable
 model sheet (Free catalog + favorites + BYOK presets + custom id), multi-provider
 profiles/failover, two-stage proof, compaction, hold/resume within the process,
-public-proxy-list exit rotation with dead-route recovery, and up to 50 persisted
-chat sessions. Not implemented yet: tool calls, Room persistence, export/import,
-process-death turn resume, WARP/Tor lanes, hosted/local engine split.
+exit rotation with companion/Termux lane modes and fresh WARP/WireGuard, Shizuku
+Protect, guard counters, setup QR, loopback WebUI, update check, display
+preferences, and up to 50 persisted chat sessions. Not implemented yet: tool
+calls, Room persistence, export/import, process-death turn resume, hosted server
+engine split, steer/queue during a turn.
 
 ### Explicit non-goals
 
@@ -90,7 +95,7 @@ interface, not by discipline — see §6.
 
 ## 4. Module layout
 
-Current app (single Gradle module):
+Current app and companion modules:
 ```
 app/src/main/java/dev/leakcode/
   MainActivity.kt, ui/WelcomeScreen.kt
@@ -104,10 +109,15 @@ app/src/main/java/dev/leakcode/
   core/provider/            ProviderAdapter, OpenAiCompatAdapter, FreeModels, ProviderProfiles
   core/rotator/             Rotator, ProxyRotator, BurnedSet, TraceParser, ProxyFeed
   core/session/             ConversationStore (JSON session archive)
+  core/settings/            DisplayPolicy (AMOLED and UI-scale rules)
+  core/qr/                  QrSetup payload codec and QrSharing PNG/share
+  core/update/              UpdateChecker (GitHub latest release, no auto-install)
+  core/webui/               loopback HTTP server, token gate, snapshot models, foreground service
   docs/BLUEPRINT.md         this file
+lane-companion/             same-signature dev.leakcode.lane foreground lane service (arm64 libzapplane.so)
 ```
-Future design modules (hosted server, local Termux engine, Room store, extra
-provider protocols, tool host) are not present yet.
+Future design modules (hosted server, extra provider protocols, tool host, Room
+store) are not present yet.
 
 ---
 
@@ -385,8 +395,9 @@ Each adapter owns its `classify` override (via the shared `Classifier`) — prov
 | **Model sheet** | searchable Free catalog (56 keyless models), favorites, BYOK preset groups, custom model id; picks promote matching provider profiles or demote the previous primary to failover |
 | **Sessions drawer** | saved session list with title/time/current marker, New chat, select, per-session Delete, Clear current chat |
 | **Search** | full-screen live search across the active transcript and every saved session; tapping a hit opens that session |
-| **Settings** | holiday/effects performance switches; Models & provider card with primary-provider dialog, ordered failover list (Add/Edit/Up/Down/Make primary/Remove) and rotation toggle in the primary dialog; About with attribution |
-| **About/Credits** | app authors, MIT attribution (`opencode-infinite`: jeko, Richard-NDC, S1lent), "UX inspired by ZappCode (@urzappy)", keyless Free note |
+| **Settings** | Display (AMOLED black, UI scale 0.85x-1.20x), LeakCode Access status and recovery switches, models & provider card with ordered failover list, connection & recovery (companion first, Termux fallback, WARP consent, Shizuku Protect), setup QR share/scan, local WebUI start/stop/token, About with update check and attribution |
+| **Local WebUI** | Loopback-only `127.0.0.1:41990` dashboard; token gate on every API call, active transcript and sessions, send/new/select, rotate, clear lockout, refresh; strict CSP, no keys |
+| **About/Credits** | app authors, MIT attribution (`opencode-infinite`: jeko, Richard-NDC, S1lent), "UX inspired by ZappCode (@urzappy)", keyless Free note, GitHub release update check |
 
 The status line is the main recovery feedback: it names the provider and countdown
 while held, reports failover/rotation/compact events, and surfaces honest walls on
@@ -404,9 +415,14 @@ failure. Steer/queue, tool cards, diff rows, and permission cards are future wor
 - Session transcripts are stored unencrypted in app-private `files/conversations.json`
   (no export/import yet). Export, app lock, and a logcat redaction filter are not
   implemented yet.
-- No `INTERNET` traffic except to provider base URLs and the public HTTP proxy lists
-  used by the exit rotator.
-- Release builds enable minification/shrinking and are signed in CI with the release keystore (stored as GitHub Actions secrets, never in the repo); CI publishes the signed APK to GitHub Releases.
+- No telemetry. App traffic goes to provider base URLs, the Cloudflare WARP
+  registration/trace endpoints when rotation runs, selected lane exits, the
+  loopback lane, the loopback WebUI, and `api.github.com` only when the user taps
+  Check for updates.
+- Setup QR payloads carry provider name, endpoint and model id only; API keys
+  and lane/WARP secrets are never encoded. Local WebUI binds only `127.0.0.1`
+  and requires a random per-install token for API routes.
+- Release builds enable minification/shrinking and are signed in CI with the release keystore (stored as GitHub Actions secrets, never in the repo); CI publishes the signed APK to GitHub Releases. The companion APK is signed with the same key and its lane service requires the signature permission `dev.leakcode.lane.permission.DRIVE`.
 
 ---
 
@@ -420,8 +436,8 @@ failure. Steer/queue, tool cards, diff rows, and permission cards are future wor
 | M3 | Failover + health pool + breaker | Kill provider A mid-turn; turn completes on B; A cools down | Engine/runner + multi-provider Settings/failover order done; verified by JVM tests |
 | M4 | Compaction | Session crosses 85% and keeps going without `Size` failure | Done via sliding-window `HistoryCompactor`; no LLM summary yet |
 | M5 | Sessions, export/import, steer/queue | Round-trip export; steer/queue | Partial: 50-session local JSON archive, cross-session search, new/delete/clear; no export/import or steer/queue |
-| M6 | Local mode (bundled Termux) | First-run bootstrap installs and starts engine | Not started |
-| M7 | Polish: update check, notifications, app lock | Ship | Partial: theme/effects performance mode, drawer, provider CRUD; update/notifications/app lock not done |
+| M6 | Local mode (companion lane + Termux fallback) | First-run bootstrap installs and starts engine | Done: companion-first lane, embedded Termux fallback, WARP/WireGuard and lane modes |
+| M7 | Polish: update check, notifications, app lock | Ship | Partial: theme/display controls, QR setup, loopback WebUI, GitHub update check, foreground notifications; app lock not done |
 
 ---
 
@@ -445,12 +461,12 @@ Palette: `#E8112D` (brand red), `#FFFFFF`, `#000000`.
 
 ## 12. Decisions (resolved 2026-12-21)
 
-1. **Default mode — Hosted first, Local opt-in (future design).**
-   The current app calls providers directly from the phone (no hosted server or
-   bundled Termux engine exists yet). The original Hosted-first rationale stands
-   for the future split: Local remains opt-in behind a settings toggle, never on
-   the default launch path, with no "Install Termux" onboarding step in the
-   default flow.
+1. **Default mode — Companion lane first, Termux fallback, direct when off.**
+   V2 starts the same-signature companion lane in its own UID when available;
+   if it cannot be installed or run, the embedded universal Termux APK is the
+   fallback. Provider calls go through the lane when rotation/engine routing is
+   active; LeakCode's own sockets stay direct because the WARP tunnel includes
+   only the lane UID(s).
 
 2. **Model selection — built-in keyless Free catalog + curated BYOK presets + free-text override.**
    Built-in Free models (56 zero-cost OpenCode inference models, default

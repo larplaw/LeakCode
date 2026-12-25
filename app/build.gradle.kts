@@ -22,8 +22,8 @@ android {
         applicationId = "dev.leakcode"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "2.0.0"
     }
 
     signingConfigs {
@@ -54,12 +54,31 @@ android {
         aidl = true
     }
 
+    sourceSets.getByName("main").assets.srcDir(
+        layout.buildDirectory.dir("generated/laneAssets"),
+    )
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlinOptions { jvmTarget = "17" }
+}
+
+// Package the signed companion lane APK generated from :lane-companion.
+val syncCompanionLaneApk = tasks.register<Copy>("syncCompanionLaneApk") {
+    dependsOn(":lane-companion:assembleRelease")
+    from(project(":lane-companion").layout.buildDirectory.file("outputs/apk/release/lane-companion-release.apk"))
+    into(layout.buildDirectory.dir("generated/laneAssets/companion"))
+    rename { "lane.apk" }
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
+    dependsOn(syncCompanionLaneApk)
+}
+tasks.named("preBuild") {
+    dependsOn(syncCompanionLaneApk)
 }
 
 dependencies {
@@ -80,6 +99,8 @@ dependencies {
     implementation("dev.rikka.shizuku:provider:13.1.5")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Local QR generation and camera scanning for keyless provider setup sharing.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 

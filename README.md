@@ -18,16 +18,18 @@ own keys to any OpenAI-compatible provider.
 
 **[Download the latest release APK](https://github.com/larplaw/LeakCode/releases/latest)**
 
-The current release is **v1.1.0**, a signed release APK for Android 8.0+ (API 26+).
+The current release is **v2.0.0**, a signed release APK for Android 8.0+ (API 26+).
 You can also browse the [Releases](https://github.com/larplaw/LeakCode/releases)
 page for release notes and assets.
 
-1. Download `LeakCode-v1.1.0.apk`.
+1. Download `LeakCode-v2.0.0.apk`.
 2. Allow installs from unknown apps for your browser or file manager.
 3. Install it on your Android device. Package name: `dev.leakcode`.
 
-The release APK is large (roughly 130 MB or more) because the full universal
-Termux APK is embedded so Termux installs offline with no Play Store dependency.
+The release APK is large (roughly 127 MB and up) because the full universal
+Termux APK is embedded as the fallback lane runtime, along with the small
+same-signature lane companion APK. Both install offline with no Play Store
+dependency.
 
 If you previously installed a debug or locally built copy signed with another
 key, uninstall it first. Release builds use the LeakCode release key.
@@ -41,10 +43,15 @@ key, uninstall it first. Release builds use the LeakCode release key.
 | Built-in Free models | 56 keyless models from OpenCode's `opencode.ai/inference/openai/v1` catalog; default `deepseek-v4.1-flash-free`; no `Authorization` header is sent; handles SSE and non-stream JSON replies |
 | BYOK and custom providers | OpenRouter, Groq, DeepSeek, Cerebras, Together presets plus any custom OpenAI-compatible base URL/model; keys are optional for local servers; keys stay in Keystore-backed encrypted preferences |
 | Streaming chat and recovery | SSE streaming, finish-reason detection, two-stage proof, classified walls (Clock, Size, Down, Unauthorized, Policy, Fatal), hold and resume, failover across the ordered provider list |
-| OpenCode Unlimited | Master switch plus auto-continue on `finish_reason=length` (up to 4 times), auto-resume after a wall, rotate on usage limits, fresh WARP first, and Shield. Auto-resume clears lockout state, backs off on ZappCode's wall ladder (15s to 240s), rotates, and sends `continue` |
-| Embedded Termux and lane | Full universal Termux APK (113.9 MB) embedded, SHA-256 verified and installed via FileProvider; `zapp_lane` arm64 binary served over loopback to Termux and started through `RUN_COMMAND`; lane listens on `127.0.0.1:41988` |
-| Exit rotation | Fresh Cloudflare WARP registration plus WireGuard tunnel for `com.termux` only, proved through the lane trace; fallback ladder of custom SOCKS5/HTTP proxy, Tor, and clean direct. Mode changes poke the lane to reload immediately; dead routes restore direct |
-| Shizuku Protect | Optional Shizuku user-service shell runs Protect: disable Transsion power killers (RMS only with Shield), whitelist LeakCode and Termux from Doze, active standby bucket, allow background activity |
+| LeakCode Access | Local access is always on: auto-continue on `finish_reason=length` (up to 4 times), auto-resume after a wall, rotate on usage limits, fresh WARP first, Shield, and live guard counters (strikes, repairs, last decision). No account, no subscription, no payment |
+| Companion lane (preferred) | A small same-signature companion app (`dev.leakcode.lane`) runs `libzapplane.so` in its own UID foreground service on `127.0.0.1:41988`, protected by the signature permission `dev.leakcode.lane.permission.DRIVE` |
+| Embedded Termux fallback | Full universal Termux APK (113.9 MB) embedded, SHA-256 verified and installed via FileProvider; `RUN_COMMAND` starts the `zapp_lane` arm64 binary as the fallback when the companion cannot be installed |
+| WARP exit rotation | Fresh Cloudflare WARP registration plus WireGuard tunnel for the installed lane UID(s) only (companion preferred, Termux fallback), proved through the lane trace; fallback through custom SOCKS5/HTTP proxy, Tor, and clean direct; dead routes restore direct |
+| Local WebUI | Foreground service bound only to `127.0.0.1:41990` with a random 48-hex token; view active chat, send messages, start/select chats, rotate exit, clear lockout, refresh state. Token can be copied from Settings |
+| Setup QR | Share or scan setup QR codes carrying provider names, endpoints and model ids only. API keys, WARP credentials and lane secrets are never included |
+| Updates | Settings checks `github.com/larplaw/LeakCode` releases with a numeric version compare and opens the release page; it never downloads or installs an APK automatically |
+| Display | AMOLED black switch and 85%-120% UI scale applied immediately across chat, setup and settings |
+| Shizuku Protect | Optional Shizuku user-service shell runs Protect: disable Transsion power killers (RMS only with Shield), whitelist LeakCode and the lane runtime from Doze, active standby bucket, allow background activity |
 | Compaction | 85 percent trigger and `Size` retry use deterministic sliding-window trimming to about 60 percent of the active model's window; failover recomputes the ratio for the target provider's window |
 | Stop and cancel | The send button becomes Stop during a reply and cancels the OkHttp call, keeping partial text |
 | Sessions | Auto-save to app-private `files/conversations.json` (newest 50, atomic replace); drawer lists chats with New chat, Clear current chat, and Delete; search spans every saved session |
@@ -54,13 +61,12 @@ key, uninstall it first. Release builds use the LeakCode release key.
 ### Using LeakCode
 
 - **First launch, pair the engine first:** a standard-user card opens first,
-  then the pairing gate checks the engine. LeakCode stages and installs its
-  embedded Termux APK, asks for Termux `RUN_COMMAND`, copies the one-line
-  external-apps setup, pairs Shizuku and applies Protect, asks for WARP VPN
-  consent, and starts the lane with a fresh WARP exit. Chat unlocks only when
-  Termux, the lane, Shizuku Protect and (while WARP rotation is on) VPN consent
-  are all paired, so free models, rotation and auto-resume work from the first
-  message.
+  then the pairing gate stages and installs the small companion lane APK. If
+  the companion cannot be installed, it falls back to the embedded universal
+  Termux APK. Pair Termux `RUN_COMMAND` only for that fallback, pair Shizuku
+  and apply Protect, grant WARP VPN consent, and start the lane with a fresh
+  WARP exit. Chat unlocks only when the lane is paired, Shizuku Protect is
+  applied, and (while WARP rotation is on) VPN consent is granted.
 - **Chat:** the app starts on the built-in keyless Free model. No key is
   required for Free models.
 - **Model picker:** tap the model row to search and switch between the Free
@@ -75,17 +81,30 @@ key, uninstall it first. Release builds use the LeakCode release key.
   searches the active transcript and all saved sessions.
 - **Stop:** while a reply is streaming, the send button becomes Stop and aborts
   the request.
-- **OpenCode Unlimited:** Settings > OpenCode Unlimited controls auto-continue,
-  auto-resume, rotation on usage limits, fresh WARP first, Shield, and the
-  egress mode (`warp`, `custom`, `tor`, `clean`). Custom mode takes a
-  `host:port` proxy and SOCKS5 or HTTP type.
-- **Connection setup:** the same steps live in Settings > Connection & recovery
-  for re-pairing later: Install Termux, Allow relay, Enable external apps,
-  Allow WARP VPN, Start / restart lane, then Allow Shizuku and Protect device.
-  Uninstall any other Termux first because the embedded installer uses the same
-  `com.termux` package. If the lane, Termux pairing or Shizuku drops later,
-  LeakCode returns to the pairing gate until the engine is live again.
-- **Exit rotation:** on by default while OpenCode Unlimited is on. The top-bar
+- **LeakCode Access:** Settings > LeakCode Access shows local access status,
+  guard strikes/repairs, and the recovery switches: auto-continue, auto-resume,
+  rotation on usage limits, fresh WARP first, Shield, and the egress mode
+  (`warp`, `custom`, `tor`, `clean`). Custom mode takes a `host:port` proxy and
+  SOCKS5 or HTTP type. Clearing lockout also cancels pending auto-resume and
+  auto-continue jobs.
+- **Lane pairing:** Settings > Connection & recovery has Install lane companion,
+  Allow WARP VPN, Start / restart lane, plus the Termux fallback actions
+  (Install Termux, Allow relay, Enable external apps) and Shizuku Protect.
+  Uninstall any other Termux before installing the fallback because it uses the
+  `com.termux` package. If the lane or pairing drops later, LeakCode returns to
+  the pairing gate until the engine is live again.
+- **Setup QR:** Settings > Setup QR shares the current provider setup as a QR
+  image or opens the camera scanner to import one. Imported providers have no
+  keys; add keys locally if a provider needs one. Keys are never put in a QR
+  payload.
+- **Local WebUI:** Settings > Local WebUI starts a foreground loopback server
+  and shows the token. Open the dashboard on the same device, or copy the
+  token into another local browser tab at `http://127.0.0.1:41990/`. The
+  dashboard only listens on loopback and requires the token for API calls.
+- **Updates:** Settings > About > Check for updates reads the latest LeakCode
+  GitHub release. It does not auto-install; Open releases opens the release
+  page for manual verification and download.
+- **Exit rotation:** on by default while LeakCode Access is on. The top-bar
   action rotates manually. Free usage limits are tied to the exit address, so a
   429 or Clock wall rotates through fresh WARP, custom, Tor, and clean exits,
   then holds or auto-resumes.
@@ -104,6 +123,10 @@ These are not claimed as working:
   lives in Settings.
 - **Bundled Shizuku.** Protect requires the Shizuku app and its server running;
   LeakCode only binds the user service after you grant permission.
+- **Automatic APK download or installation.** The update checker only reports
+  and links to the GitHub release.
+- **Remote WebUI access.** The dashboard binds only to `127.0.0.1`.
+- **API keys in setup QR codes.** That is intentionally unsupported.
 
 ---
 
@@ -119,16 +142,25 @@ These are not claimed as working:
 - Chat transcripts are stored unencrypted in app-private
   `files/conversations.json`. No backup is allowed (`android:allowBackup="false"`).
   Export, import, and app lock are not implemented.
+- Setup QR payloads contain only provider name, endpoint and model id. They
+  never include API keys or lane/WARP secrets. QR sharing uses Android's chooser
+  and a FileProvider URI for the generated PNG.
+- The local WebUI binds only `127.0.0.1`, requires a random per-install token for
+  every API call, sets a strict content security policy on its page, and contains
+  no API keys or WARP private keys in its snapshots. The token is kept in
+  app-private preferences.
 - Network traffic goes to your configured provider endpoints, the built-in
   OpenCode inference endpoint, Cloudflare's WARP registration API and trace
   endpoint when fresh WARP rotation runs, the lane's Tor/custom exits when you
-  select them, and the local loopback lane at `127.0.0.1:41988`. Custom
-  endpoints may use HTTP (for example a local server); prefer HTTPS for remote
-  providers.
-- The lane binary is served from a loopback-only payload server on a random
-  port with a 60 second lifetime and at most 8 connections. Fresh WARP
-  credentials live in app-private preferences; old registrations are deleted
-  after a new exit is proven.
+  select them, the local loopback lane at `127.0.0.1:41988`, the local WebUI at
+  `127.0.0.1:41990`, and `api.github.com` only when you tap Check for updates.
+  Custom endpoints may use HTTP (for example a local server); prefer HTTPS for
+  remote providers.
+- The companion APK is signed with the same release key as LeakCode. Its lane
+  service requires the signature permission `dev.leakcode.lane.permission.DRIVE`.
+  The embedded lane binary and Termux fallback are served from loopback-only
+  payloads. Fresh WARP credentials live in app-private preferences; old
+  registrations are deleted after a new exit is proven.
 
 ---
 
@@ -141,11 +173,14 @@ Requirements: JDK 17 and the Android SDK (compile SDK 35). The Gradle wrapper
 ./gradlew :app:testDebugUnitTest :app:assembleRelease
 ```
 
-Unit tests are pure JVM and use MockWebServer for SSE, auth, proof, and cancel
-behavior, so no device is needed.
+`:app:assembleRelease` also builds the `:lane-companion` release APK and embeds
+it as `assets/companion/lane.apk`; the embedded Termux fallback is committed as
+three asset parts. Unit tests are pure JVM and use MockWebServer for SSE, auth,
+proof, cancel, update and WebUI protocol behavior, so no device is needed.
 
 Release builds are signed only when the signing environment variables are set.
-Without them `assembleRelease` writes an unsigned APK.
+Without them `assembleRelease` writes unsigned APKs. Both app and companion read
+the same variables.
 
 | Variable | Purpose |
 |---|---|
@@ -155,8 +190,8 @@ Without them `assembleRelease` writes an unsigned APK.
 | `LEAKCODE_RELEASE_KEY_PASSWORD` | Key password |
 
 CI (`.github/workflows/android-release.yml`) runs the unit tests, builds the
-signed release APK with repository secrets, verifies the signature, uploads the
-APK artifact, and publishes or updates the GitHub Release on pushes to
+signed release APK with repository secrets, verifies the app signature, uploads
+the APK artifact, and publishes or updates the GitHub Release on pushes to
 `master`.
 
 ---
@@ -165,28 +200,34 @@ APK artifact, and publishes or updates the GitHub Release on pushes to
 
 ```
 docs/BLUEPRINT.md              full design, invariants, milestones
-docs/ROTATOR.md                exit rotator design and parity notes
+docs/ROTATOR.md                exit rotator design and lane notes
 docs/RELEASE_NOTES.md          release notes for the published APK
 THIRD_PARTY_NOTICES.md         opencode-infinite MIT attribution
+lane-companion/                same-signature dev.leakcode.lane APK module
 app/src/main/java/dev/leakcode/
-  MainActivity.kt              hosts the app
-  ui/chat/ChatScreen.kt        chat, model sheet, drawer, tabs
-  ui/chat/ChatViewModel.kt     wiring: profiles, runner, sessions, settings
+  MainActivity.kt              hosts the app and applies display settings
+  ui/chat/ChatScreen.kt        chat, model sheet, drawer, tabs, QR scanner
+  ui/chat/ChatViewModel.kt     wiring: profiles, runner, sessions, WebUI hub, guard
   ui/chat/ProviderDialog.kt    provider add/edit dialog
   ui/search/SearchScreen.kt    cross-session search
-  ui/settings/SettingsScreen.kt settings, provider list and failover order, credits
+  ui/settings/SettingsScreen.kt settings, display, Access, QR, WebUI, updates
   ui/theme/                    black-glass theme, icons, glass text fields
   ui/effects/                  seasonal effects and performance gating
   core/recovery/               RecoveryEngine, Classifier, HealthPool, Breaker, Wall, WallCore, LockoutStore
   core/rotator/                Rotator, ProxyRotator, LaneRotator, BurnedSet, TraceParser, ProxyFeed
-  core/egress/                 Embedded Termux relay, payload server, lane manager, Cloudflare WARP register, WireGuard config, WarpController
+  core/egress/                 Companion lane client, embedded Termux relay, payload server, lane manager, Cloudflare WARP register, WireGuard config, WarpController
   core/shizuku/                ShizukuShell, UserServiceHost, Protect, ProtectCommands, IUserService AIDL
   core/provider/               ProviderAdapter, OpenAiCompatAdapter, FreeModels, ProviderProfiles
   core/compact/                TokenEstimator, HistoryCompactor
   core/session/                ConversationStore (JSON session archive)
+  core/settings/               DisplayPolicy (AMOLED/UI scale rules)
+  core/qr/                     QrSetup codec and QrSharing image/share
+  core/update/                 UpdateChecker (GitHub latest release)
+  core/webui/                  loopback WebUI server, HTTP gate, models, foreground service
   core/agent/TurnRunner.kt     decision loop, proof, compaction, failover, rotation, cancel, continuation
   src/main/assets/termux/      embedded universal Termux APK split into 3 parts
   src/main/assets/lane/        embedded zapp_lane arm64 binary
+  src/main/assets/webui.html   local WebUI page
 ```
 
 ---
@@ -196,8 +237,9 @@ app/src/main/java/dev/leakcode/
 - **opencode-infinite** (MIT): **jeko**, **Richard-NDC**, **S1lent** for the wall
   taxonomy, staged proof flow, and public proxy-list rotation ideas this engine
   ports. See `THIRD_PARTY_NOTICES.md`.
-- **ZappCode** by @urzappy for UX and `/64` hop mechanics inspiration (design
-  only; no ZappCode code is used). See `docs/ROTATOR.md`.
+- **ZappCode** by @urzappy for UX, lane and `/64` hop inspiration and the bundled
+  lane payload. ZappCode payment URLs, payment QR assets and signing keys are not
+  included in LeakCode. See `docs/ROTATOR.md`.
 - App: **@smugglingbitcoins** and **@larplaw**.
 
 ## License

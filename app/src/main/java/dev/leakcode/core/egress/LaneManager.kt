@@ -14,9 +14,10 @@ import java.net.Socket
 import java.util.concurrent.TimeUnit
 
 /**
- * Android implementation of [LaneBridge]: starts the Termux lane payload,
- * writes egress_mode.json through Termux, registers fresh Cloudflare WARP
- * identities, and swaps the WireGuard tunnel through [WarpController].
+ * Android implementation of [LaneBridge]: prefers the same-signature
+ * companion lane service (its own UID can ride WARP), falls back to the
+ * embedded Termux payload, writes egress modes, registers fresh Cloudflare
+ * WARP identities, and swaps the WireGuard tunnel through [WarpController].
  */
 class LaneManager(
     context: Context,
@@ -45,6 +46,14 @@ class LaneManager(
 
     override suspend fun ensureLane(): Boolean {
         if (status()?.ok == true) return true
+        // Prefer the companion lane: it runs under its own UID, so the WARP
+        // tunnel can include it without relying on Termux.
+        if (CompanionLane.available(appContext) &&
+            CompanionLane.start(appContext, TermuxScripts.LANE_PORT) &&
+            awaitLane(20, 250)
+        ) {
+            return true
+        }
         if (!TermuxRelay.installed(appContext)) return false
         if (!TermuxRelay.permissionGranted(appContext)) return false
         val lane = AssetStager.laneBytes(appContext) ?: return false
@@ -56,38 +65,52 @@ class LaneManager(
                 laneSize = TermuxScripts.LANE_SIZE,
             )
             if (!TermuxRelay.runScript(appContext, script)) return false
-            repeat(50) {
-                delay(500)
-                if (status()?.ok == true) return true
-            }
-            return false
+            return awaitLane(50, 500)
         } finally {
             payload.close()
         }
     }
 
+    private suspend fun awaitLane(rounds: Int, intervalMs: Long): Boolean {
+        repeat(rounds) {
+            delay(intervalMs)
+            if (status()?.ok == true) return true
+        }
+        return false
+    }
+
     /**
-     * Writes egress_mode.json through Termux and forces the lane to reload it.
-     * The lane only reads the file when a proxy connection arrives (its status
-     * endpoint keeps reporting the previously loaded mode), so a bare CONNECT
-     * to the lane port is used as the reload poke. Then wait until status
-     * reports the requested mode/proxy.
+     * Writes egress_mode.json through the companion lane when available, or
+     * Termux otherwise, then pokes the lane to reload it. The lane only reads
+     * the file when a proxy connection arrives (its status endpoint keeps
+     * reporting the previously loaded mode), so a bare CONNECT to the lane
+     * port is used as the reload poke. Wait until status reports the requested
+     * mode/proxy.
      */
     override suspend fun applyMode(mode: EgressMode): Boolean {
         val wanted = mode.normalized()
-        if (!TermuxRelay.permissionGranted(appContext)) return false
-        // The WARP tunnel includes com.termux, so every lane socket rides it.
-        // Tor/custom/clean exits must not leak through it, so take it down
-        // before switching the lane away from warp mode.
+        // Non-warp exits must not leak through the WARP tunnel, so take it
+        // down before switching the lane away from warp mode.
         if (wanted.mode != EgressMode.MODE_WARP) {
             runCatching { warp.bringDown() }
         }
+        if (CompanionLane.available(appContext) &&
+            CompanionLane.applyMode(appContext, TermuxScripts.LANE_PORT, wanted) &&
+            awaitMode(wanted, 25, 200)
+        ) {
+            return true
+        }
+        if (!TermuxRelay.permissionGranted(appContext)) return false
         if (!TermuxRelay.runScript(appContext, TermuxScripts.modeScript(wanted, TermuxScripts.LANE_PORT))) {
             return false
         }
-        repeat(40) { attempt ->
+        return awaitMode(wanted, 40, 200)
+    }
+
+    private suspend fun awaitMode(wanted: EgressMode, rounds: Int, intervalMs: Long): Boolean {
+        repeat(rounds) { attempt ->
             if (attempt % 2 == 0) pokeLane()
-            delay(200)
+            delay(intervalMs)
             val st = status()
             if (st?.ok == true && matchesMode(st, wanted)) return true
         }
@@ -195,6 +218,7 @@ class LaneManager(
     }
 
     override suspend fun clearLockout() {
+        runCatching { CompanionLane.clearLockout(appContext, TermuxScripts.LANE_PORT) }
         runCatching { TermuxRelay.runScript(appContext, TermuxScripts.clearLockoutScript()) }
     }
 
