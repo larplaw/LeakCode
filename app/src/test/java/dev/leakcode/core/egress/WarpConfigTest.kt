@@ -52,6 +52,18 @@ class WarpConfigTest {
         )
     }
 
+    @Test fun `config can include the companion lane and termux together`() {
+        val cfg = WarpConfigBuilder.build(
+            endpoint = "162.159.192.1:2408",
+            ourV6 = v6,
+            ourV4 = v4,
+            privHex = privHex,
+            peerPubHex = peerHex,
+            applications = listOf(WarpConfigBuilder.COMPANION_PACKAGE, WarpConfigBuilder.TERMUX_PACKAGE, WarpConfigBuilder.TERMUX_PACKAGE),
+        )
+        assertEquals(setOf("dev.leakcode.lane", "com.termux"), cfg.`interface`.includedApplications)
+    }
+
     @Test fun `config omits v4 address when registration has none`() {
         val cfg = WarpConfigBuilder.build(
             WarpRegistration("id", peerHex, "162.159.192.1:2408", v6, null, listOf(2408)),

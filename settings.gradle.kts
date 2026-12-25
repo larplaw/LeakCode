@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "LeakCode"
 include(":app")
+include(":lane-companion")

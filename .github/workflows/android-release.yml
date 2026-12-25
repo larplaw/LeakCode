@@ -48,9 +48,21 @@ jobs:
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
+          COMPANION="lane-companion/build/outputs/apk/release/lane-companion-release.apk"
           test -f "$APK"
+          test -f "$COMPANION"
+          unzip -l "$APK" | grep -q 'assets/companion/lane.apk'
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
           "$APKSIGNER" verify --print-certs "$APK"
+          "$APKSIGNER" verify --print-certs "$COMPANION"
+          APP_CERT="$("$APKSIGNER" verify --print-certs "$APK" | grep 'SHA-256 digest' | awk '{print $NF}')"
+          COMPANION_CERT="$("$APKSIGNER" verify --print-certs "$COMPANION" | grep 'SHA-256 digest' | awk '{print $NF}')"
+          test -n "$APP_CERT"
+          test "$APP_CERT" = "$COMPANION_CERT"
+          SIZE="$(stat -c %s "$APK")"
+          echo "Release APK size: $SIZE bytes"
+          test "$SIZE" -ge 120000000
+          test "$SIZE" -le 600000000
 
       - name: Upload release APK
         uses: actions/upload-artifact@v4
@@ -64,7 +76,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.1.0"
+          TAG="v2.0.0"
           APK="app/build/outputs/apk/release/app-release.apk"
           cp "$APK" "LeakCode-$TAG.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then

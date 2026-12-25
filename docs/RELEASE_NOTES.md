@@ -1,89 +1,99 @@
-# LeakCode v1.1.0
+# LeakCode v2.0.0
 
-LeakCode v1.1.0 is the embedded-Termux, embedded-WARP release. It keeps the
-keyless Free model chat from v1.0.0 and adds the ZappCode-style exit rotation
-stack, OpenCode Unlimited auto-recovery, and Shizuku Protect.
+LeakCode v2.0.0 is the companion-lane, local-dashboard release. It keeps the
+keyless Free model chat, provider failover, exit rotation, LeakCode Access
+recovery and Shizuku Protect from the previous release, and adds a smaller same-signature
+lane runtime, a loopback WebUI, setup QR sharing, a release update check,
+display controls, and safer auto-job cancellation.
 
 ## Highlights
 
-- **Engine-first onboarding.** First launch opens on a standard-user card,
-  then a pairing gate modeled on ZappCode. LeakCode embeds and installs Termux,
-  requests `RUN_COMMAND`, copies the one-line external-apps setup, pairs
-  Shizuku and applies Protect, requests WARP VPN consent, and starts the lane
-  with a fresh WARP exit. Chat unlocks only after Termux, the lane, Shizuku
-  Protect and WARP consent are paired, so the app no longer drops you into a
-  chat before its engine is ready. The gate returns automatically if the lane
-  or pairing drops later.
-- **OpenCode Unlimited recovery.** A master switch plus granular toggles for
-  auto-continue on token exhaustion (`finish_reason=length`), auto-resume after
-  a wall, rotation on usage limits, fresh WARP first, and Shield.
-- **Auto-continue.** When a model stops at its output limit, LeakCode sends
-  `continue` automatically (bounded to 4 times) so long answers keep going.
-- **Auto-resume.** After a final wall (429, free usage limit, exhausted
-  failover, or transport failure), LeakCode clears client lockout state and
-  lane flags, backs off on the wall ladder (15s, 30s, 60s, 120s, 240s, capped
-  at 5 minutes), rotates the exit when the lane is up, and sends `continue`.
-- **Embedded Termux.** The full Termux APK (113.9 MB, all ABIs) ships inside the
-  app, staged and SHA-256 verified, installed through FileProvider. Termux's
-  `RUN_COMMAND` relay starts and updates the lane from inside the app.
-- **Embedded lane proxy.** The `zapp_lane` arm64 binary is served from a
-  loopback-only payload server to Termux and runs on `127.0.0.1:41988`.
-  Provider requests route through it so Termux's sockets ride LeakCode's
-  WireGuard tunnel.
-- **Fresh Cloudflare WARP rotation.** Registers a fresh keyless WARP peer with
-  `api.cloudflareclient.com/v0a2302`, builds a WireGuard config that includes
-  only `com.termux`, brings the tunnel up through WireGuard's `GoBackend`, and
-  proves the new exit through the lane proxy trace. Old registrations are
-  deleted after the new exit is proven; failures roll back cleanly.
-- **Lane modes.** Egress mode picker with `warp`, `custom` (SOCKS5 or HTTP
-  proxy), `tor`, and `clean`. Mode changes are written to
-  `~/.zapp/lane/egress_mode.json` and poked through a lane CONNECT so the lane
-  reloads immediately. Switching away from WARP brings the tunnel down so
-  custom/Tor/clean exits do not silently ride WARP.
-- **Connection and recovery card.** Live status for lane, exit IP, WARP
-  tunnel, VPN consent, Termux install, RUN_COMMAND permission, and Shizuku.
-  Buttons walk through install Termux, allow relay, enable external apps,
-  allow WARP VPN, start or restart lane, allow Shizuku, and run Protect.
-- **Shizuku Protect.** Binds the Shizuku user service (`IUserService` with
-  explicit transaction IDs) and runs ZappCode's Protect command set: disable
-  Transsion power killers (RMS only with Shield), whitelist LeakCode and Termux
-  from Doze, set active standby bucket, and allow background activity.
-- **Free model fixes.** The OpenAI-compatible adapter now handles non-stream
-  JSON responses and emits finish reasons, so free endpoints that ignore
-  `stream: true` still work and token exhaustion is detected.
+- **Companion lane first.** A small same-signature companion APK
+  (`dev.leakcode.lane`) runs `libzapplane.so` in its own UID foreground service
+  on `127.0.0.1:41988`. LeakCode starts and configures it through the signature
+  permission `dev.leakcode.lane.permission.DRIVE`. The WARP WireGuard tunnel
+  includes only the installed lane UID(s), so LeakCode's own sockets stay direct.
+  The embedded universal Termux APK remains the fallback when the companion
+  cannot be installed.
+- **Companion onboarding.** First-run pairing stages the bundled companion APK,
+  asks for install permission when needed, and continues automatically after
+  install. Termux fallback controls stay available in Settings > Connection &
+  recovery.
+- **LeakCode Access status.** Settings replaces subscription-style wording with
+  local Access status and live guard counters (strikes, repairs, last decision).
+  Recovery switches cover auto-continue, auto-resume, rotate on usage limits,
+  fresh WARP first, Shield, and egress modes. There are no payment links, payment
+  QR assets, accounts or subscriptions.
+- **Auto-job cancellation.** Clearing a lockout, stopping an active turn, or
+  clearing the ViewModel now cancels pending auto-resume and auto-continue jobs
+  and resets pending flags, so old timers cannot fire after a manual action.
+- **Local WebUI.** A foreground service binds only to `127.0.0.1:41990` with a
+  random per-install token. The dashboard can view the active transcript,
+  sessions and status, send messages, start a chat, select a session, rotate the
+  exit, clear lockout and refresh. Every API call requires the token. It serves
+  no API keys or WARP private keys.
+- **Setup QR.** Share the current provider setup as a QR image or scan a setup
+  QR with the bundled camera scanner. Payloads carry provider name, endpoint and
+  model id only; API keys are never included. Imported providers start keyless.
+- **GitHub update check.** Settings > About checks the latest
+  `larplaw/LeakCode` GitHub release with a numeric version comparison and opens
+  the release page. It never downloads or installs an APK automatically.
+- **Display controls.** An AMOLED black switch and 0.85x-1.20x UI scale apply
+  immediately across chat, setup and settings without a restart.
+- **Exit rotation.** Fresh Cloudflare WARP registration and WireGuard tunnel for
+  the installed lane UID(s), proved through the lane; fallback ladder of custom
+  SOCKS5/HTTP, Tor and clean direct. Mode changes poke the lane to reload
+  immediately; dead routes restore direct. The bundled lane is shared by the
+  companion and the Termux fallback.
+- **Keep from the previous release.** Keyless Free models, BYOK/custom providers, streaming
+  chat and Stop, auto-continue up to four times, auto-resume with wall-ladder
+  backoff, compaction, multi-provider failover, local session archive and search,
+  Shizuku Protect, and guard observability.
 
 ## Install
 
-1. Download `LeakCode-v1.1.0.apk` from this release.
+1. Download `LeakCode-v2.0.0.apk` from this release.
 2. Allow installs from unknown apps for your browser or file manager.
 3. Install on Android 8.0 or newer (`dev.leakcode`).
 
 If you previously installed a debug build signed with a different key, uninstall
-it first. Release builds are signed with the LeakCode release key.
+it first. Release builds are signed with the LeakCode release key. The embedded
+companion APK is signed with the same key.
 
-After installing, the app walks through the pairing gate in order:
+After installing, the pairing gate walks through:
 
-1. Install Termux (uninstall any other Termux first).
-2. Allow relay (grant Termux RUN_COMMAND).
-3. Copy and paste the one-line external-apps setup in Termux, then come back.
-4. Pair Shizuku and apply Protect (or install/start Shizuku if needed).
-5. Allow WARP VPN (Android VPN consent dialog).
-6. Start the engine; the lane comes up and a fresh WARP exit is proved.
-7. Tap Continue to chat once every step is paired.
+1. Install lane companion (preferred), or use Install Termux fallback.
+2. Allow lane pairing; Termux fallback also needs `RUN_COMMAND` and external
+   apps enabled.
+3. Pair Shizuku and apply Protect (or install/start Shizuku if needed).
+4. Allow WARP VPN when WARP rotation is on.
+5. Start the lane; the engine comes up on `127.0.0.1:41988` with a proved exit.
+6. Tap Continue to chat once every required step is paired.
 
 The same controls remain in Settings > Connection & recovery for re-pairing.
+Settings is also where Display, LeakCode Access, Setup QR, Local WebUI and
+About/updates live.
 
 ## Known limits
 
-- The APK is large (roughly 130 MB or more) because the full universal Termux
-  APK is embedded. This is intentional so Termux installs offline with no Play
-  Store dependency.
+- The APK is large (roughly 127 MB and up) because the full universal Termux
+  APK is embedded as the fallback runtime, plus the small companion APK. This is
+  intentional so the lane installs offline with no Play Store dependency.
+- The companion lane is arm64-only (`libzapplane.so`). Use the Termux fallback
+  on devices where it cannot run.
+- Both app and companion must come from the same signed release so the signature
+  permission and install upgrade work. Uninstall an older differently signed
+  copy first.
+- The local WebUI is loopback-only. It is not a remote dashboard and stops when
+  the app's ViewModel is cleared.
+- Setup QR never transfers API keys; add keys locally on the destination device.
+- The update checker reports and links to GitHub only; manual download and
+  verification are required.
 - Shizuku Protect requires the Shizuku app and its server running. LeakCode
   never bundles Shizuku.
 - WARP rotation requires Android VPN consent. Fresh WARP registration uses
-  Cloudflare's keyless API and may be rate limited.
-- Tor mode uses the lane's built-in Tor support; the first circuit can take
-  several seconds.
+  Cloudflare's keyless API and may be rate limited. Tor mode uses the lane's
+  built-in Tor support; the first circuit can take several seconds.
 - No export/import or cloud sync for chats, no tool execution or bundled agent
   engine, and holds/turns do not resume after the app process is killed.
 - Chat is single-flight (no steer or queue setting yet).

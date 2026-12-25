@@ -11,6 +11,12 @@ object EngineGate {
     fun needsVpn(master: Boolean, rotateOnLimit: Boolean, egressMode: String): Boolean =
         master && rotateOnLimit && egressMode.trim().equals(EgressMode.MODE_WARP, ignoreCase = true)
 
+    fun lanePairingReady(
+        termuxInstalled: Boolean,
+        termuxPermission: Boolean,
+        companionAvailable: Boolean,
+    ): Boolean = companionAvailable || (termuxInstalled && termuxPermission)
+
     fun engineReady(
         termuxInstalled: Boolean,
         termuxPermission: Boolean,
@@ -19,8 +25,8 @@ object EngineGate {
         protectApplied: Boolean,
         vpnConsent: Boolean,
         needsVpn: Boolean,
-    ): Boolean = termuxInstalled &&
-        termuxPermission &&
+        companionAvailable: Boolean = false,
+    ): Boolean = lanePairingReady(termuxInstalled, termuxPermission, companionAvailable) &&
         laneOk &&
         shizukuReady &&
         protectApplied &&

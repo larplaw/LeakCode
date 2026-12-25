@@ -124,8 +124,11 @@ fun EngineSetupScreen(
     onGetShizuku: () -> Unit,
     onProtect: () -> Unit,
     onOpenChat: () -> Unit,
+    onInstallCompanion: () -> Unit = {},
 ) {
     val performance = LocalPerformanceMode.current
+    val companionAvailable = connection.companionAvailable
+    val lanePaired = companionAvailable || (connection.termuxInstalled && connection.termuxPermission)
     val needsVpn = EngineGate.needsVpn(
         unlimited.master,
         unlimited.rotateOnLimit,
@@ -163,34 +166,34 @@ fun EngineSetupScreen(
         }
     }
 
-    // Stage the embedded Termux installer once when the gate first opens.
-    var autoInstallFired by remember { mutableStateOf(false) }
-    LaunchedEffect(connection.termuxInstalled) {
-        if (!connection.termuxInstalled && !connection.busy && !autoInstallFired) {
-            autoInstallFired = true
-            onInstallTermux()
+    // Stage the bundled lane companion once when the gate first opens.
+    var autoCompanionFired by remember { mutableStateOf(false) }
+    LaunchedEffect(connection.companionInstalled, connection.companionAvailable) {
+        if (!companionAvailable && !connection.companionInstalled && !connection.busy && !autoCompanionFired) {
+            autoCompanionFired = true
+            onInstallCompanion()
         }
     }
 
-    // Ask for Termux RUN_COMMAND permission once as soon as Termux is present.
+    // Ask for Termux RUN_COMMAND permission once only when using the fallback.
     var autoPermissionFired by remember { mutableStateOf(false) }
-    LaunchedEffect(connection.termuxInstalled, connection.termuxPermission) {
-        if (connection.termuxInstalled && !connection.termuxPermission && !autoPermissionFired) {
+    LaunchedEffect(companionAvailable, connection.termuxInstalled, connection.termuxPermission) {
+        if (!companionAvailable && connection.termuxInstalled && !connection.termuxPermission && !autoPermissionFired) {
             autoPermissionFired = true
             onRequestTermuxPermission()
         }
     }
 
-    // Start or retry the engine when Termux pairing is done and VPN is allowed.
-    val canStart = connection.termuxInstalled &&
-        connection.termuxPermission &&
+    // Start or retry the engine when lane pairing is done and VPN is allowed.
+    val canStart = lanePaired &&
         (!needsVpn || connection.vpnConsent) &&
         !connection.laneOk
-    val startKey = "$resumeTick:${connection.termuxInstalled}:${connection.termuxPermission}:${connection.vpnConsent}"
+    val startKey = "$resumeTick:$companionAvailable:${connection.termuxInstalled}:${connection.termuxPermission}:${connection.vpnConsent}"
     var lastStartKey by remember { mutableStateOf("") }
     LaunchedEffect(
         resumeTick,
         connection.checked,
+        companionAvailable,
         connection.termuxInstalled,
         connection.termuxPermission,
         connection.vpnConsent,
@@ -304,7 +307,7 @@ fun EngineSetupScreen(
                             text = if (connection.engineReady) {
                                 val exit = connection.exitIp?.let { "exit $it" } ?: "exit proven"
                                 val mode = connection.laneMode.ifBlank { "lane" }
-                                "Termux lane 127.0.0.1:${TermuxScripts.LANE_PORT} · $mode · $exit"
+                                "Lane 127.0.0.1:${TermuxScripts.LANE_PORT} · $mode · $exit"
                             } else {
                                 "Starting the engine ${elapsed}s"
                             },
@@ -328,14 +331,14 @@ fun EngineSetupScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "PAIR TERMUX & SHIZUKU",
+                        text = "PAIR LANE & SHIZUKU",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Two pairings, once, before chat. LeakCode runs its lane inside the embedded Termux and asks Shizuku to keep both alive, so free models, rotation and auto-resume work from the first message.",
+                        text = "Two pairings, once, before chat. LeakCode runs its lane in a small same-signature companion app (with embedded Termux as fallback) and asks Shizuku to keep both alive, so Free models, rotation and auto-resume work from the first message.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -343,44 +346,71 @@ fun EngineSetupScreen(
 
                     SetupStep(
                         number = 1,
-                        title = "Install Termux",
-                        detail = if (connection.termuxInstalled) {
-                            "Embedded universal Termux is installed."
-                        } else {
-                            "LeakCode embeds the full Termux APK (113.9 MB, SHA-256 checked). Uninstall any other Termux first."
+                        title = "Install lane companion",
+                        detail = when {
+                            companionAvailable ->
+                                "Companion lane is installed and signature-authorized (dev.leakcode.lane)."
+                            connection.companionInstalled ->
+                                "Companion is installed but its signature permission is missing. Reinstall LeakCode and the companion from the same signed release."
+                            else ->
+                                "Bundled small APK. The companion runs the lane in its own UID so WARP can cover it while LeakCode's sockets stay direct."
                         },
-                        done = connection.termuxInstalled,
-                        actionLabel = if (connection.termuxInstalled) null else {
-                            if (connection.busy) "Unpacking…" else "Install Termux"
+                        done = companionAvailable,
+                        actionLabel = if (companionAvailable) null else {
+                            if (connection.busy) "Unpacking…" else "Install lane companion"
                         },
                         actionEnabled = !connection.busy,
-                        onAction = onInstallTermux,
+                        onAction = onInstallCompanion,
                     )
+
+                    if (!companionAvailable) {
+                        SetupStep(
+                            number = 1,
+                            title = "Fallback: embedded Termux",
+                            detail = if (connection.termuxInstalled) {
+                                "Embedded universal Termux is installed."
+                            } else {
+                                "Optional full Termux APK (113.9 MB, SHA-256 checked) if the companion cannot be installed. Uninstall any other Termux first."
+                            },
+                            done = connection.termuxInstalled,
+                            actionLabel = if (connection.termuxInstalled) null else {
+                                if (connection.busy) "Unpacking…" else "Install Termux fallback"
+                            },
+                            actionEnabled = !connection.busy,
+                            onAction = onInstallTermux,
+                        )
+                    }
 
                     SetupStep(
                         number = 2,
-                        title = "Allow LeakCode to run commands",
-                        detail = if (connection.termuxPermission) {
-                            "RUN_COMMAND permission granted."
-                        } else {
-                            "Termux only accepts commands from another app after one Android permission. The dialog appears once."
+                        title = "Allow lane pairing",
+                        detail = when {
+                            companionAvailable ->
+                                "Handled by the companion lane; Termux is not needed."
+                            connection.termuxPermission ->
+                                "RUN_COMMAND permission granted."
+                            else ->
+                                "Termux only accepts commands from another app after one Android permission. The dialog appears once."
                         },
-                        done = connection.termuxPermission,
-                        actionLabel = if (connection.termuxPermission || !connection.termuxInstalled) null else "Allow",
+                        done = lanePaired,
+                        actionLabel = if (lanePaired || !connection.termuxInstalled) null else "Allow",
                         actionEnabled = !connection.busy,
                         onAction = onRequestTermuxPermission,
                     )
 
                     SetupStep(
                         number = 3,
-                        title = "Paste one line in Termux",
-                        detail = if (connection.laneOk) {
-                            "External apps are enabled and the lane is running."
-                        } else {
-                            "Copies allow-external-apps=true and opens Termux. Paste it, press enter, then come back. The engine starts automatically."
+                        title = "Start the lane",
+                        detail = when {
+                            connection.laneOk ->
+                                "The lane is running on 127.0.0.1:41988."
+                            companionAvailable ->
+                                "The companion starts automatically once VPN consent (when needed) is granted."
+                            else ->
+                                "Copies allow-external-apps=true and opens Termux. Paste it, press enter, then come back. The engine starts automatically."
                         },
                         done = connection.laneOk,
-                        actionLabel = if (connection.laneOk || !connection.termuxPermission) null else "Copy & open Termux",
+                        actionLabel = if (connection.laneOk || companionAvailable || !connection.termuxPermission) null else "Copy & open Termux",
                         actionEnabled = !connection.busy,
                         onAction = onEnableExternalApps,
                     )
@@ -396,10 +426,10 @@ fun EngineSetupScreen(
                             if (connection.protectSummary.isNotBlank()) {
                                 "Protect applied: ${connection.protectSummary}"
                             } else {
-                                "Protect applied. LeakCode and Termux stay alive in the background."
+                                "Protect applied. LeakCode and the lane stay alive in the background."
                             }
                         shizukuReady ->
-                            "Shizuku is ready. Protect whitelists LeakCode and Termux and turns off Transsion power killers (RMS only with Shield)."
+                            "Shizuku is ready. Protect whitelists LeakCode and the lane engine and turns off Transsion power killers (RMS only with Shield)."
                         else -> connection.shizuku.ifBlank { "Checking Shizuku…" }
                     }
                     val shizukuAction: Pair<String, () -> Unit>? = when {
@@ -424,9 +454,9 @@ fun EngineSetupScreen(
                             number = 5,
                             title = "Allow WARP VPN",
                             detail = if (connection.vpnConsent) {
-                                "VPN consent granted. Fresh Cloudflare WARP tunnels cover Termux only and are proved through the lane before use."
+                                "VPN consent granted. Fresh Cloudflare WARP tunnels cover the lane UID only and are proved through the lane before use."
                             } else {
-                                "Android asks once. LeakCode builds fresh Cloudflare WARP identities for Termux only; old registrations are deleted after the new exit is proved."
+                                "Android asks once. LeakCode builds fresh Cloudflare WARP identities for the lane UID only; old registrations are deleted after the new exit is proved."
                             },
                             done = connection.vpnConsent,
                             actionLabel = if (connection.vpnConsent) null else "Allow WARP VPN",
@@ -456,10 +486,12 @@ fun EngineSetupScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     EngineStatusRow(
-                        label = "Termux",
+                        label = "Lane engine",
                         value = when {
-                            connection.termuxInstalled && connection.termuxPermission -> "paired"
-                            connection.termuxInstalled -> "installed, permission needed"
+                            companionAvailable -> "companion (preferred)"
+                            connection.termuxInstalled && connection.termuxPermission -> "Termux fallback"
+                            connection.termuxInstalled -> "Termux installed, permission needed"
+                            connection.companionInstalled -> "companion permission missing"
                             else -> "not installed"
                         },
                     )
@@ -477,7 +509,7 @@ fun EngineSetupScreen(
                     )
                     EngineStatusRow(
                         label = "WARP tunnel",
-                        value = if (connection.warpTunnelUp) "up (Termux only)" else "down",
+                        value = if (connection.warpTunnelUp) "up (lane UID only)" else "down",
                     )
                     EngineStatusRow(
                         label = "Shizuku",
@@ -510,8 +542,7 @@ fun EngineSetupScreen(
                         Spacer(Modifier.weight(1f))
                         TextButton(
                             onClick = onStartEngine,
-                            enabled = connection.termuxInstalled &&
-                                connection.termuxPermission &&
+                            enabled = lanePaired &&
                                 (!needsVpn || connection.vpnConsent) &&
                                 !connection.busy,
                             modifier = Modifier.heightIn(min = LeakTapTarget),
@@ -543,7 +574,7 @@ fun EngineSetupScreen(
                     text = if (connection.engineReady) {
                         "Continue to chat"
                     } else {
-                        "Pair Termux and Shizuku to continue"
+                        "Pair the lane and Shizuku to continue"
                     },
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -551,7 +582,7 @@ fun EngineSetupScreen(
 
             if (!connection.engineReady) {
                 Text(
-                    text = "Chat unlocks after Termux, the lane, WARP VPN and Shizuku Protect are all paired. That is what keeps free models, rotation and auto-resume working.",
+                    text = "Chat unlocks after the lane, WARP VPN and Shizuku Protect are all paired. That is what keeps Free models, rotation and auto-resume working.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

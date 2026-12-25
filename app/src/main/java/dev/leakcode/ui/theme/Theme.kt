@@ -5,8 +5,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import dev.leakcode.core.settings.DisplayPolicy
 
 // Brand palette: sampled from the supplied logo/banner (red, white, black).
 // Red is the single accent; gold is reserved for lights and sparkles.
@@ -38,7 +42,7 @@ val LeakSpacing = 8.dp
 /** Minimum touch target for every interactive element. */
 val LeakTapTarget = 48.dp
 
-private val LeakCodeColors = darkColorScheme(
+private fun leakCodeColors(amoled: Boolean) = darkColorScheme(
     primary = BrandRed,
     onPrimary = BrandWhite,
     primaryContainer = Color(0xFF3A0A12),
@@ -49,14 +53,14 @@ private val LeakCodeColors = darkColorScheme(
     onSecondaryContainer = BrandSnow,
     tertiary = Color(0xFFFF6B6B),
     onTertiary = Color.Black,
-    background = Color.Black,
+    background = if (amoled) Color.Black else Color(0xFF08090C),
     onBackground = BrandSnow,
-    surface = GlassSurface,
+    surface = if (amoled) GlassSurface else Color(0xFF101216),
     onSurface = BrandSnow,
-    surfaceVariant = GlassSurfaceHigh,
+    surfaceVariant = if (amoled) GlassSurfaceHigh else Color(0xFF181B21),
     onSurfaceVariant = BrandGrey,
-    outline = Color(0xFF3A3A3A),
-    outlineVariant = Color(0xFF1F1F1F),
+    outline = if (amoled) Color(0xFF3A3A3A) else Color(0xFF3C424E),
+    outlineVariant = if (amoled) Color(0xFF1F1F1F) else Color(0xFF232833),
     // Distinct from the banner-red accent so errors never read as branding.
     error = Color(0xFFFF6B6B),
     onError = Color.Black,
@@ -70,11 +74,28 @@ private val LeakCodeShapes = Shapes(
     extraLarge = RoundedCornerShape(LeakRadius),
 )
 
+/**
+ * App theme. [amoled] selects pure AMOLED black (on) or slightly lifted
+ * charcoal surfaces (off). [uiScale] uniformly scales dp and sp (0.85x-1.2x).
+ */
 @Composable
-fun LeakCodeTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = LeakCodeColors,
-        shapes = LeakCodeShapes,
-        content = content,
-    )
+fun LeakCodeTheme(
+    amoled: Boolean = true,
+    uiScale: Float = 1.0f,
+    content: @Composable () -> Unit,
+) {
+    val scale = DisplayPolicy.normalizeScale(uiScale)
+    val density = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides Density(
+            density = density.density * scale,
+            fontScale = density.fontScale * scale,
+        ),
+    ) {
+        MaterialTheme(
+            colorScheme = leakCodeColors(amoled),
+            shapes = LeakCodeShapes,
+            content = content,
+        )
+    }
 }

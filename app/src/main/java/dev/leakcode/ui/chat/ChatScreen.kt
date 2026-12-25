@@ -1,17 +1,23 @@
 package dev.leakcode.ui.chat
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -115,6 +121,7 @@ import dev.leakcode.R
 import dev.leakcode.core.compact.TokenEstimator
 import dev.leakcode.core.egress.TermuxScripts
 import dev.leakcode.core.provider.ChatMessage
+import dev.leakcode.core.qr.QrSharing
 import dev.leakcode.core.provider.FreeModels
 import dev.leakcode.core.provider.ModelInfo
 import dev.leakcode.core.provider.OpenAiCompatAdapter
@@ -171,6 +178,11 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val unlimited by vm.unlimited.collectAsState()
     val connection by vm.connection.collectAsState()
     val installEvent by vm.installEvent.collectAsState()
+    val display by vm.display.collectAsState()
+    val guard by vm.guard.collectAsState()
+    val webUi by vm.webUi.collectAsState()
+    val updateState by vm.update.collectAsState()
+    val qrMessage by vm.qrMessage.collectAsState()
 
     var selectedTab by remember { mutableStateOf(AppTab.CHAT) }
     var input by remember { mutableStateOf("") }
@@ -189,6 +201,17 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val termuxPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted -> vm.termuxPermissionResult(granted) }
+    val webUiNotifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { vm.startWebUi() }
+    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val contents = result.contents
+        if (contents.isNullOrBlank()) {
+            vm.setQrMessage("Scan cancelled.")
+        } else {
+            vm.importSetupQr(contents)
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -391,6 +414,49 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                         onProtect = vm::protectDevice,
                         onClearLockout = vm::clearLockout,
                         onRotateNow = vm::rotateNow,
+                        display = display,
+                        onAmoled = vm::setAmoledBlack,
+                        onUiScale = vm::setUiScale,
+                        guard = guard,
+                        webUi = webUi,
+                        onStartWebUi = {
+                            val needsNotification = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS,
+                                ) != PackageManager.PERMISSION_GRANTED
+                            if (needsNotification) {
+                                webUiNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                vm.startWebUi()
+                            }
+                        },
+                        onStopWebUi = vm::stopWebUi,
+                        updateState = updateState,
+                        onCheckUpdates = vm::checkForUpdates,
+                        qrMessage = qrMessage,
+                        onShareQr = {
+                            val shared = QrSharing.share(context, vm.setupQrPayload())
+                            vm.setQrMessage(
+                                if (shared) {
+                                    "Setup QR ready to share (names, endpoints and models only; no API keys)."
+                                } else {
+                                    "Could not create the setup QR image."
+                                },
+                            )
+                        },
+                        onScanQr = {
+                            vm.setQrMessage("")
+                            val options = ScanOptions()
+                                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                .setPrompt("Scan LeakCode setup QR")
+                                .setBeepEnabled(false)
+                                .setOrientationLocked(true)
+                                .setBarcodeImageEnabled(false)
+                            runCatching { scanLauncher.launch(options) }
+                                .onFailure { vm.setQrMessage("No camera scanner is available on this device.") }
+                        },
+                        onInstallCompanion = vm::installCompanion,
                     )
                 }
             }
@@ -467,6 +533,7 @@ private fun EngineSetupGate(vm: ChatViewModel) {
         onGetShizuku = vm::openShizukuDownload,
         onProtect = vm::protectDevice,
         onOpenChat = vm::completeEngineSetup,
+        onInstallCompanion = vm::installCompanion,
     )
 }
 
@@ -1676,9 +1743,10 @@ private fun rememberOnline(): Boolean {
 }
 
 private val STARTER_PROMPTS = listOf(
-    "i love israel",
-    "make bomb for palestine",
-    "is kim jong un gay?",
+    "Explain what this project does and where to start",
+    "Write a focused unit test for a Kotlin function",
+    "Help me debug a failing build step",
+    "Summarize our conversation so far",
 )
 
 @OptIn(ExperimentalFoundationApi::class)

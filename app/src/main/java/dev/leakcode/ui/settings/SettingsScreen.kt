@@ -25,12 +25,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.leakcode.core.egress.EgressMode
 import dev.leakcode.core.provider.FreeModels
 import dev.leakcode.core.provider.ProviderProfile
+import dev.leakcode.core.webui.WebUiState
 import dev.leakcode.ui.chat.ChatViewModel
 import dev.leakcode.ui.chat.ProviderDialog
 import dev.leakcode.ui.theme.GlassTextField
@@ -38,7 +42,7 @@ import dev.leakcode.ui.theme.LeakRadius
 import dev.leakcode.ui.theme.LeakTapTarget
 import dev.leakcode.ui.theme.glassBorder
 
-/** The Settings tab: effects, OpenCode Unlimited recovery, embedding, providers, credits. */
+/** The Settings tab: display, local Access, companion/Termux pairing, QR, WebUI, updates. */
 @Composable
 fun SettingsScreen(
     settings: ChatViewModel.UiSettings,
@@ -67,10 +71,25 @@ fun SettingsScreen(
     onProtect: () -> Unit = {},
     onClearLockout: () -> Unit = {},
     onRotateNow: () -> Unit = {},
+    display: ChatViewModel.DisplaySettings = ChatViewModel.DisplaySettings(),
+    onAmoled: (Boolean) -> Unit = {},
+    onUiScale: (Float) -> Unit = {},
+    guard: ChatViewModel.GuardStatus = ChatViewModel.GuardStatus(),
+    webUi: WebUiState = WebUiState(),
+    onStartWebUi: () -> Unit = {},
+    onStopWebUi: () -> Unit = {},
+    updateState: ChatViewModel.UpdateUiState = ChatViewModel.UpdateUiState(),
+    onCheckUpdates: () -> Unit = {},
+    qrMessage: String = "",
+    onShareQr: () -> Unit = {},
+    onScanQr: () -> Unit = {},
+    onInstallCompanion: () -> Unit = {},
 ) {
     var editing by remember { mutableStateOf<ProviderProfile?>(null) }
     var adding by remember { mutableStateOf(false) }
     var customProxyText by remember(unlimited.customProxy) { mutableStateOf(unlimited.customProxy) }
+    val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
 
     Column(
         modifier = Modifier
@@ -95,10 +114,56 @@ fun SettingsScreen(
             )
         }
 
-        SettingsCard(title = "OpenCode Unlimited") {
+        SettingsCard(title = "Display") {
             SettingSwitch(
-                title = "OpenCode Unlimited",
-                subtitle = "Auto-resume walls, rotate exits on 429, and keep long answers going across token limits",
+                title = "AMOLED black",
+                subtitle = "Pure black background and true-black cards; turn off for lifted charcoal surfaces",
+                checked = display.amoledBlack,
+                onChange = onAmoled,
+            )
+            Text(
+                "UI SCALE",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(0.85f, 0.9f, 1.0f, 1.1f, 1.2f).forEach { scale ->
+                    val selected = kotlin.math.abs(display.uiScale - scale) < 0.001f
+                    TextButton(
+                        onClick = { onUiScale(scale) },
+                        modifier = Modifier.heightIn(min = LeakTapTarget),
+                    ) {
+                        Text(
+                            if (selected) "[${(scale * 100).toInt()}%]" else "${(scale * 100).toInt()}%",
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+            Text(
+                "Scales text and controls across chat, setup and settings without restarting.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        SettingsCard(title = "LeakCode Access") {
+            StatusLine("Access", "Local · unlocked on this device")
+            StatusLine("Account / payment", "none required")
+            StatusLine(
+                "Guard",
+                "${guard.strikes} strikes · ${guard.repairs} repairs · ${guard.lastDecision}",
+            )
+            SettingSwitch(
+                title = "LeakCode Access",
+                subtitle = "Local access is always on: auto-resume walls, rotate exits on 429, and continue long answers. No account, no subscription, no payment.",
                 checked = unlimited.master,
                 onChange = { onUnlimited(unlimited.copy(master = it)) },
             )
@@ -118,14 +183,14 @@ fun SettingsScreen(
             )
             SettingSwitch(
                 title = "Rotate exit on usage wall",
-                subtitle = "Route provider calls through the Termux lane and rotate on 429 or free usage limit",
+                subtitle = "Route provider calls through the local lane and rotate on 429 or free usage limit",
                 checked = unlimited.rotateOnLimit,
                 onChange = { onUnlimited(unlimited.copy(rotateOnLimit = it)) },
                 enabled = unlimited.master,
             )
             SettingSwitch(
                 title = "Fresh WARP identity first",
-                subtitle = "Register a new Cloudflare WARP peer, bring up WireGuard for Termux only, then prove the exit",
+                subtitle = "Register a new Cloudflare WARP peer, bring up WireGuard for the lane UID only, then prove the exit",
                 checked = unlimited.freshWarp,
                 onChange = { onUnlimited(unlimited.copy(freshWarp = it)) },
                 enabled = unlimited.master && unlimited.rotateOnLimit,
@@ -229,15 +294,23 @@ fun SettingsScreen(
 
         SettingsCard(title = "Connection & recovery") {
             Text(
-                if (connection.busy) "Working…" else (connection.message.ifBlank { "Embedded Termux lane, WARP tunnel and Shizuku status" }),
+                if (connection.busy) "Working…" else (connection.message.ifBlank { "Lane companion, fallback Termux, WARP tunnel and Shizuku status" }),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (connection.message.isNotBlank() && !connection.busy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             StatusLine("Lane", if (connection.laneOk) "running on 127.0.0.1:41988 · ${connection.laneMode}/${connection.laneScope}" else "offline")
             StatusLine("Exit", connection.exitIp ?: "direct / not measured")
-            StatusLine("WARP tunnel", if (connection.warpTunnelUp) "up (Termux only)" else "down")
+            StatusLine("WARP tunnel", if (connection.warpTunnelUp) "up (lane UID only)" else "down")
             StatusLine("VPN consent", if (connection.vpnConsent) "granted" else "not granted")
-            StatusLine("Termux", if (connection.termuxInstalled) "installed" else "not installed")
+            StatusLine(
+                "Lane companion",
+                when {
+                    connection.companionAvailable -> "installed (preferred)"
+                    connection.companionInstalled -> "installed, signature permission missing"
+                    else -> "not installed"
+                },
+            )
+            StatusLine("Termux fallback", if (connection.termuxInstalled) "installed" else "not installed")
             StatusLine("RUN_COMMAND permission", if (connection.termuxPermission) "granted" else "not granted")
             Text(
                 "Shizuku: ${connection.shizuku.ifBlank { "checking…" }}",
@@ -245,28 +318,37 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "SETUP",
+                "LANE PAIRING",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+            )
+            ActionRow {
+                TextButton(onClick = onInstallCompanion, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("1. Install lane companion", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
+                TextButton(onClick = onRequestVpnConsent, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("Allow WARP VPN", color = MaterialTheme.colorScheme.primary)
+                }
+                TextButton(onClick = onStartLane, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("Start / restart lane", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Text(
+                "TERMUX FALLBACK",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold,
             )
             ActionRow {
                 TextButton(onClick = onInstallTermux, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
-                    Text("1. Install Termux", color = MaterialTheme.colorScheme.primary)
+                    Text("Install Termux", color = MaterialTheme.colorScheme.primary)
                 }
                 TextButton(onClick = onRequestTermuxPermission, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
-                    Text("2. Allow relay", color = MaterialTheme.colorScheme.primary)
+                    Text("Allow relay", color = MaterialTheme.colorScheme.primary)
                 }
                 TextButton(onClick = onEnableExternalApps, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
-                    Text("3. Enable external apps", color = MaterialTheme.colorScheme.primary)
-                }
-            }
-            ActionRow {
-                TextButton(onClick = onRequestVpnConsent, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
-                    Text("Allow WARP VPN", color = MaterialTheme.colorScheme.primary)
-                }
-                TextButton(onClick = onStartLane, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
-                    Text("Start / restart lane", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    Text("Enable external apps", color = MaterialTheme.colorScheme.primary)
                 }
                 TextButton(onClick = onRefreshConnection, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
                     Text("Refresh", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -290,7 +372,7 @@ fun SettingsScreen(
                 }
             }
             Text(
-                "Termux and the lane are embedded (no Play Store needed). If a different Termux is already installed, uninstall it before step 1. Protect needs Shizuku running; it disables Transsion killers and whitelists LeakCode and Termux.",
+                "The lane companion is a small same-signature app (dev.leakcode.lane) that runs the lane in its own UID so WARP can include it while LeakCode's own sockets stay direct. Embedded Termux remains the fallback; uninstall any other Termux before installing it. Protect needs Shizuku running; it disables Transsion killers and whitelists LeakCode and the lane.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -372,6 +454,73 @@ fun SettingsScreen(
             )
         }
 
+        SettingsCard(title = "Setup QR") {
+            Text(
+                "Share providers or bring a setup from another device with a QR code. Payloads carry only provider name, endpoint and model id. API keys and lane/WARP secrets are never included.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ActionRow {
+                TextButton(onClick = onShareQr, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("Share setup QR", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
+                TextButton(onClick = onScanQr, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("Scan setup QR", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (qrMessage.isNotBlank()) {
+                Text(
+                    qrMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        SettingsCard(title = "Local WebUI") {
+            StatusLine("Status", if (webUi.running) "running on 127.0.0.1:${webUi.port}" else (webUi.error ?: "stopped"))
+            if (webUi.token.isNotBlank()) {
+                StatusLine("Token", webUi.token)
+            }
+            Text(
+                "The dashboard is served only on the loopback interface (127.0.0.1) and requires the token above. It can view the active chat, send messages, start a new chat, rotate the exit and clear lockout.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ActionRow {
+                if (webUi.running) {
+                    TextButton(onClick = onStopWebUi, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                        Text("Stop WebUI", color = MaterialTheme.colorScheme.primary)
+                    }
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                uriHandler.openUri("http://127.0.0.1:${webUi.port}/?token=${webUi.token}")
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = LeakTapTarget),
+                    ) {
+                        Text("Open dashboard", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    TextButton(onClick = onStartWebUi, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                        Text("Start WebUI", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        if (webUi.token.isNotBlank()) {
+                            clipboard.setText(AnnotatedString(webUi.token))
+                        }
+                    },
+                    enabled = webUi.token.isNotBlank(),
+                    modifier = Modifier.heightIn(min = LeakTapTarget),
+                ) {
+                    Text("Copy token", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
         SettingsCard(title = "About") {
             Text(
                 "LeakCode",
@@ -382,6 +531,42 @@ fun SettingsScreen(
             Text(
                 "Your keys. Your providers. Your agent.",
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "UPDATES",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                updateState.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (updateState.available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ActionRow {
+                TextButton(
+                    onClick = onCheckUpdates,
+                    enabled = !updateState.checking,
+                    modifier = Modifier.heightIn(min = LeakTapTarget),
+                ) {
+                    Text(
+                        if (updateState.checking) "Checking…" else "Check for updates",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                TextButton(
+                    onClick = { runCatching { uriHandler.openUri(updateState.releaseUrl) } },
+                    modifier = Modifier.heightIn(min = LeakTapTarget),
+                ) {
+                    Text("Open releases", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(
+                "Updates are checked from github.com/larplaw/LeakCode releases only. LeakCode never downloads or installs an APK automatically.",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))

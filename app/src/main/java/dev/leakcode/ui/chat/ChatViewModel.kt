@@ -21,6 +21,7 @@ import dev.leakcode.core.agent.TurnEvent
 import dev.leakcode.core.agent.TurnRunner
 import dev.leakcode.core.compact.HistoryCompactor
 import dev.leakcode.core.egress.AssetStager
+import dev.leakcode.core.egress.CompanionLane
 import dev.leakcode.core.egress.EngineGate
 import dev.leakcode.core.egress.EgressMode
 import dev.leakcode.core.egress.LaneManager
@@ -35,6 +36,8 @@ import dev.leakcode.core.provider.ProviderConfig
 import dev.leakcode.core.provider.ProviderProfile
 import dev.leakcode.core.provider.ProviderProfiles
 import dev.leakcode.core.provider.Role
+import dev.leakcode.core.qr.QrProvider
+import dev.leakcode.core.qr.QrSetup
 import dev.leakcode.core.recovery.BlockReason
 import dev.leakcode.core.recovery.Classifier
 import dev.leakcode.core.recovery.HealthPool
@@ -51,6 +54,20 @@ import dev.leakcode.core.session.StoredItem
 import dev.leakcode.core.session.StoredSession
 import dev.leakcode.core.shizuku.Protect
 import dev.leakcode.core.shizuku.ShizukuShell
+import dev.leakcode.core.update.UpdateCheckResult
+import dev.leakcode.core.update.UpdateChecker
+import dev.leakcode.core.update.UpdateInfo
+import dev.leakcode.core.webui.WebUiConnection
+import dev.leakcode.core.webui.WebUiGuard
+import dev.leakcode.core.webui.WebUiHub
+import dev.leakcode.core.webui.WebUiMessage
+import dev.leakcode.core.webui.WebUiProvider
+import dev.leakcode.core.webui.WebUiRuntime
+import dev.leakcode.core.webui.WebUiService
+import dev.leakcode.core.webui.WebUiSession
+import dev.leakcode.core.webui.WebUiSnapshot
+import dev.leakcode.core.webui.WebUiState
+import dev.leakcode.core.webui.WebUiUnlimited
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -61,6 +78,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
+import java.security.SecureRandom
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -119,7 +138,29 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         val customType: String = EgressMode.TYPE_SOCKS5,
     )
 
-    /** Live status of embedded Termux, lane, WARP and Shizuku. */
+    /** Display preferences: pure AMOLED black and a uniform UI scale. */
+    data class DisplaySettings(
+        val amoledBlack: Boolean = true,
+        val uiScale: Float = 1.0f,
+    )
+
+    /** Local Access status and guard counters shown in Settings and the WebUI. */
+    data class GuardStatus(
+        val strikes: Int = 0,
+        val repairs: Int = 0,
+        val lastDecision: String = "none",
+    )
+
+    /** Local GitHub release check for LeakCode itself (no auto-install). */
+    data class UpdateUiState(
+        val checking: Boolean = false,
+        val available: Boolean = false,
+        val latestVersion: String = "",
+        val releaseUrl: String = UpdateChecker.RELEASES_PAGE,
+        val message: String = "Check GitHub for the latest signed LeakCode release.",
+    )
+
+    /** Live status of companion/Termux pairing, lane, WARP and Shizuku. */
     data class ConnectionStatus(
         val checked: Boolean = false,
         val busy: Boolean = false,
@@ -131,6 +172,8 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         val vpnConsent: Boolean = false,
         val termuxInstalled: Boolean = false,
         val termuxPermission: Boolean = false,
+        val companionInstalled: Boolean = false,
+        val companionAvailable: Boolean = false,
         val shizuku: String = "",
         val shizukuState: String = "",
         val protectApplied: Boolean = false,
@@ -207,6 +250,25 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _connection = MutableStateFlow(ConnectionStatus())
     val connection: StateFlow<ConnectionStatus> = _connection.asStateFlow()
 
+    /** AMOLED / UI-scale preferences applied by MainActivity around the app. */
+    private val _display = MutableStateFlow(loadDisplay())
+    val display: StateFlow<DisplaySettings> = _display.asStateFlow()
+
+    /** Local Access / recovery guard counters (no account or payment data). */
+    private val _guard = MutableStateFlow(GuardStatus())
+    val guard: StateFlow<GuardStatus> = _guard.asStateFlow()
+
+    /** GitHub update checker state for LeakCode releases. */
+    private val _update = MutableStateFlow(UpdateUiState())
+    val update: StateFlow<UpdateUiState> = _update.asStateFlow()
+
+    /** Local WebUI service status published by WebUiRuntime. */
+    val webUi: StateFlow<WebUiState> = WebUiRuntime.state
+
+    /** Result message for QR import/share actions. */
+    private val _qrMessage = MutableStateFlow("")
+    val qrMessage: StateFlow<String> = _qrMessage.asStateFlow()
+
     /** One-shot install intent (Termux APK or the unknown-sources settings page). */
     private val _installEvent = MutableStateFlow<Intent?>(null)
     val installEvent: StateFlow<Intent?> = _installEvent.asStateFlow()
@@ -249,7 +311,38 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     private var autoResumeJob: Job? = null
     private var autoResumeAttempt = 0
 
+    /** Local loopback dashboard hub; snapshots read state without secrets. */
+    private val webUiHub = object : WebUiHub {
+        override fun snapshot(): WebUiSnapshot = this@ChatViewModel.snapshot()
+        override fun send(text: String) {
+            mainHandler.post { this@ChatViewModel.send(text) }
+        }
+        override fun newChat() {
+            mainHandler.post { this@ChatViewModel.newChat() }
+        }
+        override fun selectSession(id: String) {
+            mainHandler.post { this@ChatViewModel.selectSession(id) }
+        }
+        override fun rotateNow() {
+            mainHandler.post { this@ChatViewModel.rotateNow() }
+        }
+        override fun clearLockout() {
+            mainHandler.post { this@ChatViewModel.clearLockout() }
+        }
+        override fun refresh() {
+            mainHandler.post { refreshConnectionStatus() }
+        }
+    }
+
     init {
+        WebUiRuntime.token = prefs.getString(KEY_WEBUI_TOKEN, null)
+            ?.takeIf { it.length >= 24 }
+            ?: newWebUiToken().also { token ->
+                prefs.edit().putString(KEY_WEBUI_TOKEN, token).apply()
+            }
+        WebUiRuntime.port = prefs.getInt(KEY_WEBUI_PORT, WebUiRuntime.DEFAULT_PORT)
+            .coerceIn(1024, 65535)
+        WebUiRuntime.hub = webUiHub
         rotator.freshWarpEnabled = _unlimited.value.freshWarp
         restoreConversation()
         refreshConnectionStatus()
@@ -258,6 +351,81 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 if (laneManager.status()?.ok == true) rotator.activateLane()
             }
         }
+    }
+
+    private fun newWebUiToken(): String {
+        val bytes = ByteArray(24)
+        SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun currentVersionName(): String = runCatching {
+        @Suppress("DEPRECATION")
+        app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
+    }.getOrDefault("")
+
+    private fun roleName(kind: Kind): String = when (kind) {
+        Kind.USER -> "user"
+        Kind.ASSISTANT -> "assistant"
+        Kind.THINKING -> "thinking"
+        Kind.ERROR -> "error"
+    }
+
+    /** Read-only dashboard snapshot; contains no API keys or WARP private keys. */
+    private fun snapshot(): WebUiSnapshot {
+        val conn = _connection.value
+        val u = _unlimited.value
+        val providers = _providers.value
+        val guard = _guard.value
+        return WebUiSnapshot(
+            app = "LeakCode",
+            version = currentVersionName(),
+            generatedAt = System.currentTimeMillis(),
+            status = _status.value,
+            busy = _busy.value,
+            activeSessionId = sessionId,
+            sessions = _sessions.value.map { WebUiSession(it.id, it.title, it.updatedAt, it.active) },
+            messages = _items.value.map {
+                WebUiMessage(id = it.id, role = roleName(it.kind), text = it.text)
+            },
+            connection = WebUiConnection(
+                laneOk = conn.laneOk,
+                laneMode = conn.laneMode,
+                laneScope = conn.laneScope,
+                exitIp = conn.exitIp,
+                warpTunnelUp = conn.warpTunnelUp,
+                vpnConsent = conn.vpnConsent,
+                termuxInstalled = conn.termuxInstalled,
+                termuxPermission = conn.termuxPermission,
+                companionInstalled = conn.companionInstalled,
+                companionAvailable = conn.companionAvailable,
+                shizuku = conn.shizuku,
+                shizukuState = conn.shizukuState,
+                protectApplied = conn.protectApplied,
+                engineReady = conn.engineReady,
+                message = conn.message,
+            ),
+            unlimited = WebUiUnlimited(
+                master = u.master,
+                autoContinue = u.autoContinue,
+                autoResume = u.autoResume,
+                rotateOnLimit = u.rotateOnLimit,
+                freshWarp = u.freshWarp,
+                shield = u.shield,
+                egressMode = u.egressMode,
+                customProxy = u.customProxy,
+                customType = u.customType,
+            ),
+            providers = providers.mapIndexed { index, profile ->
+                WebUiProvider(
+                    name = profile.name,
+                    baseUrl = profile.baseUrl,
+                    modelId = profile.modelId,
+                    primary = index == 0,
+                )
+            },
+            guard = WebUiGuard(guard.strikes, guard.repairs, guard.lastDecision),
+        )
     }
 
     fun saveProvider(baseUrl: String, modelId: String, apiKey: String, name: String = "") {
@@ -463,6 +631,132 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         _settings.value = _settings.value.copy(performanceMode = enabled)
     }
 
+    private fun loadDisplay(): DisplaySettings = DisplaySettings(
+        amoledBlack = prefs.getBoolean(KEY_AMOLED_BLACK, true),
+        uiScale = normalizeScale(prefs.getFloat(KEY_UI_SCALE, 1.0f)),
+    )
+
+    fun setAmoledBlack(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AMOLED_BLACK, enabled).apply()
+        _display.value = _display.value.copy(amoledBlack = enabled)
+    }
+
+    fun setUiScale(scale: Float) {
+        val clean = normalizeScale(scale)
+        prefs.edit().putFloat(KEY_UI_SCALE, clean).apply()
+        _display.value = _display.value.copy(uiScale = clean)
+    }
+
+    /** Starts the foreground service that serves the loopback-only WebUI. */
+    fun startWebUi() {
+        if (WebUiRuntime.token.isBlank()) {
+            WebUiRuntime.token = newWebUiToken().also { token ->
+                prefs.edit().putString(KEY_WEBUI_TOKEN, token).apply()
+            }
+        }
+        WebUiRuntime.hub = webUiHub
+        runCatching { WebUiService.start(app) }.onFailure { t ->
+            WebUiRuntime.publish(
+                WebUiState(
+                    running = false,
+                    port = WebUiRuntime.port,
+                    token = WebUiRuntime.token,
+                    error = t.message ?: t.javaClass.simpleName,
+                ),
+            )
+        }
+    }
+
+    fun stopWebUi() {
+        runCatching { WebUiService.stop(app) }
+    }
+
+    /** Checks LeakCode's own public GitHub releases feed; never auto-installs. */
+    fun checkForUpdates() {
+        if (_update.value.checking) return
+        _update.value = _update.value.copy(checking = true, message = "Checking GitHub releases...")
+        viewModelScope.launch {
+            val current = currentVersionName()
+            _update.value = when (val result = UpdateChecker.check(baseClient, current)) {
+                is UpdateCheckResult.UpdateAvailable -> UpdateUiState(
+                    checking = false,
+                    available = true,
+                    latestVersion = result.info.latestVersion,
+                    releaseUrl = result.info.releaseUrl,
+                    message = "LeakCode ${result.info.latestVersion} is available (this build is ${current.ifBlank { "unknown" }}).",
+                )
+                is UpdateCheckResult.UpToDate -> UpdateUiState(
+                    checking = false,
+                    latestVersion = result.info.latestVersion,
+                    releaseUrl = result.info.releaseUrl,
+                    message = "Up to date: LeakCode ${result.info.latestVersion}.",
+                )
+                is UpdateCheckResult.Failure -> UpdateUiState(
+                    checking = false,
+                    message = "Update check failed: ${result.message}",
+                )
+            }
+        }
+    }
+
+    /** QR payload with provider names, endpoints and models only; never keys. */
+    fun setupQrPayload(): String = QrSetup.encodeProviders(
+        _providers.value.map { QrProvider(name = it.name, baseUrl = it.baseUrl, modelId = it.modelId) },
+    )
+
+    /**
+     * Imports providers from a setup QR. Keys are never part of the payload;
+     * imported profiles start keyless and are appended to the failover order.
+     */
+    fun importSetupQr(raw: String): Int {
+        val incoming = QrSetup.decodeProviders(raw)
+        if (incoming.isEmpty()) {
+            _qrMessage.value = "No LeakCode provider setup found in that QR."
+            return 0
+        }
+        val current = _providers.value
+        val seen = current.map { it.baseUrl.trimEnd('/') + "|" + it.modelId.trim().lowercase(Locale.ROOT) }
+            .toMutableSet()
+        val additions = mutableListOf<ProviderProfile>()
+        for (provider in incoming) {
+            val key = provider.baseUrl.trimEnd('/') + "|" + provider.modelId.trim().lowercase(Locale.ROOT)
+            if (seen.add(key)) {
+                additions += ProviderProfiles.newProfile(
+                    name = provider.name,
+                    baseUrl = provider.baseUrl,
+                    modelId = provider.modelId,
+                    apiKey = "",
+                )
+            }
+        }
+        if (additions.isEmpty()) {
+            _qrMessage.value = "Those setup providers are already configured."
+            return 0
+        }
+        updateProviders(current + additions)
+        _qrMessage.value =
+            "Added ${additions.size} provider${if (additions.size == 1) "" else "s"} from QR. Add any API keys here; keys are never shared."
+        return additions.size
+    }
+
+    fun setQrMessage(message: String) {
+        _qrMessage.value = message
+    }
+
+    private fun recordStrike(decision: String) {
+        val g = _guard.value
+        _guard.value = g.copy(strikes = g.strikes + 1, lastDecision = decision)
+    }
+
+    private fun recordRepair(decision: String) {
+        val g = _guard.value
+        _guard.value = g.copy(repairs = g.repairs + 1, lastDecision = decision)
+    }
+
+    private fun recordDecision(decision: String) {
+        _guard.value = _guard.value.copy(lastDecision = decision)
+    }
+
     private fun loadUnlimited(): UnlimitedSettings = UnlimitedSettings(
         master = prefs.getBoolean(KEY_UNLIMITED, true),
         autoContinue = prefs.getBoolean(KEY_AUTO_CONTINUE, true),
@@ -557,6 +851,8 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             }
             val termuxInstalled = TermuxRelay.installed(app)
             val termuxPermission = TermuxRelay.permissionGranted(app)
+            val companionInstalled = CompanionLane.installed(app)
+            val companionAvailable = CompanionLane.available(app)
             val vpnConsent = warp.hasConsent()
             val shizukuState = ShizukuShell.state(app)
             val shizukuReady = shizukuState == ShizukuShell.State.READY
@@ -571,6 +867,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 protectApplied = protectApplied,
                 vpnConsent = vpnConsent,
                 needsVpn = needsVpn,
+                companionAvailable = companionAvailable,
             )
             _connection.value = _connection.value.copy(
                 checked = true,
@@ -582,6 +879,8 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 vpnConsent = vpnConsent,
                 termuxInstalled = termuxInstalled,
                 termuxPermission = termuxPermission,
+                companionInstalled = companionInstalled,
+                companionAvailable = companionAvailable,
                 shizuku = ShizukuShell.describe(app),
                 shizukuState = shizukuState.name,
                 protectApplied = protectApplied,
@@ -619,6 +918,28 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             } else {
                 _installEvent.value = AssetStager.installIntent(app, apk)
                 "Termux installer ready."
+            }
+        }
+    }
+
+    /** Stages and installs the small same-signature lane companion APK. */
+    fun installCompanion() {
+        withConnBusy("Staging LeakCode lane companion...") {
+            val staged = runCatching {
+                withContext(Dispatchers.IO) { AssetStager.stageCompanion(app) }
+            }
+            val apk = staged.getOrNull()
+            if (apk == null) {
+                "Companion staging failed: ${staged.exceptionOrNull()?.message ?: "unknown error"}"
+            } else if (!AssetStager.canRequestInstall(app)) {
+                _installEvent.value = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${app.packageName}"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                "Allow installs from LeakCode, then tap Install lane companion again."
+            } else {
+                _installEvent.value = AssetStager.installIntent(app, apk)
+                "Install the LeakCode lane companion, then come back; pairing continues automatically."
             }
         }
     }
@@ -712,13 +1033,16 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Starts the Termux lane, applies the selected egress mode and activates the proxy route. */
+    /** Starts the lane (companion first, Termux fallback), applies the mode and activates the route. */
     fun startLane() {
-        withConnBusy("Starting Termux lane...") {
-            if (!TermuxRelay.installed(app)) return@withConnBusy "Install Termux first."
-            if (!TermuxRelay.permissionGranted(app)) return@withConnBusy "Grant Termux RUN_COMMAND permission first."
+        withConnBusy("Starting lane engine...") {
+            val companion = CompanionLane.available(app)
+            if (!companion) {
+                if (!TermuxRelay.installed(app)) return@withConnBusy "Install the lane companion or Termux first."
+                if (!TermuxRelay.permissionGranted(app)) return@withConnBusy "Grant Termux RUN_COMMAND permission first."
+            }
             if (!laneManager.ensureLane()) {
-                "Lane did not start. Open Termux once, run the copied enable command if needed, then retry."
+                "Lane did not start. ${if (companion) "Retry, or open Termux once." else "Open Termux once, run the copied enable command if needed, then retry."}"
             } else {
                 laneManager.applyMode(selectedMode())
                 val eg = if (effectiveRotationOn()) rotator.activateLane() else null
@@ -751,9 +1075,12 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun startEngineInternal(): String {
-        if (!TermuxRelay.installed(app)) return "Install Termux first."
-        if (!TermuxRelay.permissionGranted(app)) {
-            return "Allow LeakCode to run commands in Termux first."
+        val companion = CompanionLane.available(app)
+        if (!companion) {
+            if (!TermuxRelay.installed(app)) return "Install the lane companion or Termux first."
+            if (!TermuxRelay.permissionGranted(app)) {
+                return "Allow LeakCode to run commands in Termux first."
+            }
         }
         var mode = selectedMode()
         if (mode.mode == EgressMode.MODE_CUSTOM && mode.customProxy.isBlank()) {
@@ -762,9 +1089,9 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         if (effectiveRotationOn() && mode.mode == EgressMode.MODE_WARP && !warp.hasConsent()) {
             return "Allow the WARP VPN consent dialog first."
         }
-        _connection.value = _connection.value.copy(message = "Starting the Termux lane...")
+        _connection.value = _connection.value.copy(message = "Starting the lane engine...")
         if (!laneManager.ensureLane()) {
-            return "Lane did not answer. Paste the one-line command in Termux, then come back and retry."
+            return "Lane did not answer. ${if (companion) "Retry the engine start." else "Paste the one-line command in Termux, then come back and retry."}"
         }
         _connection.value = _connection.value.copy(message = "Applying ${mode.mode} lane mode...")
         if (!laneManager.applyMode(mode)) return "Could not apply ${mode.mode} lane mode."
@@ -785,12 +1112,15 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Clears client-side lockouts, provider cooling windows and Termux lane flags. */
+    /** Clears client-side lockouts, pending auto jobs and lane pause/fallback flags. */
     fun clearLockout() {
         autoResumeJob?.cancel()
         autoResumeJob = null
+        autoContinueJob?.cancel()
+        autoContinueJob = null
         autoContinuePending = false
         val cleared = lockoutStore.clearAll()
+        recordDecision("lockout cleared")
         viewModelScope.launch {
             runCatching { store.clear(sessionId) }
             runCatching { laneManager.clearLockout() }
@@ -1022,7 +1352,13 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             } else {
                 "Rotation failed: ${res.message}"
             }
-            if (res.ok) "New exit ${res.ip ?: "?"} via ${res.proxy ?: "?"}" else "Rotation failed: ${res.message}"
+            if (res.ok) {
+                recordRepair("manual rotate -> ${res.ip ?: "?"}")
+                "New exit ${res.ip ?: "?"} via ${res.proxy ?: "?"}"
+            } else {
+                recordStrike("manual rotate failed: ${res.message}")
+                "Rotation failed: ${res.message}"
+            }
         }
     }
 
@@ -1082,20 +1418,23 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         autoResumeAttempt++
         val attemptNumber = autoResumeAttempt
         val delayMs = WallCore.freeWallLadderMs(rung)
+        val secs = (delayMs / 1000).coerceAtLeast(1)
+        recordDecision("auto-resume in ${secs}s (attempt $attemptNumber/$MAX_AUTO_RESUMES)")
         autoResumeJob?.cancel()
         autoResumeJob = viewModelScope.launch {
-            val secs = (delayMs / 1000).coerceAtLeast(1)
             _status.value = "Recovering in ${secs}s (attempt $attemptNumber/$MAX_AUTO_RESUMES)…"
             delay(delayMs)
             autoResumeJob = null
             if (_busy.value || activeAssistantId != null) return@launch
             lockoutStore.clearAll()
+            recordRepair("auto-resume $attemptNumber/$MAX_AUTO_RESUMES")
             runCatching { laneManager.clearLockout() }
             if (effectiveRotationOn() && runCatching { laneManager.status() }.getOrNull()?.ok == true) {
                 _status.value = "Rotating exit for recovery (attempt $attemptNumber/$MAX_AUTO_RESUMES)…"
                 val res = runCatching { rotator.rotate() }.getOrNull()
                 if (res != null && res.ok && !res.ip.isNullOrBlank()) {
                     _connection.value = _connection.value.copy(exitIp = res.ip)
+                    recordDecision("auto-resume rotated -> ${res.ip}")
                 }
             }
             _status.value = null
@@ -1267,21 +1606,39 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             is TurnEvent.ThinkingDelta -> appendTo(thinkingIdFor(assistantId), event.text)
             is TurnEvent.Held -> {
                 val remaining = Classifier.formatRemaining(event.until - System.currentTimeMillis())
+                recordDecision("hold ${providerLabel(event.providerId)}")
                 _status.value = "Free window on ${providerLabel(event.providerId)} — resuming in $remaining"
             }
-            is TurnEvent.Failover -> _status.value =
-                "Switched provider: ${event.from?.let(::providerLabel) ?: "?"} → ${providerLabel(event.to)}"
+            is TurnEvent.Failover -> {
+                recordStrike("failover -> ${providerLabel(event.to)}")
+                _status.value =
+                    "Switched provider: ${event.from?.let(::providerLabel) ?: "?"} → ${providerLabel(event.to)}"
+            }
             is TurnEvent.Rotating -> {
                 lockoutStore.record(if (providerIsFree(event.providerId)) "free-limit" else "usage_limit")
+                recordStrike("rotating exit")
                 _status.value = "Exit metered on ${providerLabel(event.providerId)} — rotating exit…"
             }
-            is TurnEvent.Rotated -> _status.value = "New exit ${event.egressIp ?: "?"} — retrying ${providerLabel(event.providerId)}"
-            is TurnEvent.RotateFailed -> _status.value = "Rotation failed (${event.message}) — falling back"
-            is TurnEvent.RouteRestored ->
+            is TurnEvent.Rotated -> {
+                recordRepair("rotated -> ${event.egressIp ?: "?"}")
+                _status.value = "New exit ${event.egressIp ?: "?"} — retrying ${providerLabel(event.providerId)}"
+            }
+            is TurnEvent.RotateFailed -> {
+                recordStrike("rotation failed: ${event.message}")
+                _status.value = "Rotation failed (${event.message}) — falling back"
+            }
+            is TurnEvent.RouteRestored -> {
+                recordDecision("route restored direct")
                 _status.value = "Proxy exit failed — back on direct connection, retrying ${providerLabel(event.providerId)}"
-            is TurnEvent.Compacting -> _status.value = "Compacting conversation…"
-            is TurnEvent.Compacted ->
+            }
+            is TurnEvent.Compacting -> {
+                recordDecision("compacting")
+                _status.value = "Compacting conversation…"
+            }
+            is TurnEvent.Compacted -> {
+                recordRepair("compacted (${event.dropped} dropped)")
                 _status.value = "Compacted conversation (trimmed ${event.dropped} older messages) — retrying"
+            }
             is TurnEvent.ContinuationNeeded -> {
                 val u = _unlimited.value
                 if (u.master && u.autoContinue) {
@@ -1305,6 +1662,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                     autoContinueCount < MAX_AUTO_CONTINUES
                 if (canContinue) {
                     autoContinueCount++
+                    recordRepair("auto-continue $autoContinueCount/$MAX_AUTO_CONTINUES")
                     _status.value =
                         "Output limit reached — continuing (${autoContinueCount}/$MAX_AUTO_CONTINUES)"
                     persistCurrent()
@@ -1447,6 +1805,12 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        autoContinueJob?.cancel()
+        autoResumeJob?.cancel()
+        if (WebUiRuntime.hub === webUiHub) {
+            WebUiRuntime.hub = null
+            runCatching { WebUiService.stop(app) }
+        }
         persistence.shutdown()
         super.onCleared()
     }
@@ -1454,6 +1818,10 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     companion object {
         const val DEFAULT_BASE = FreeModels.BASE_URL
         const val DEFAULT_MODEL = FreeModels.DEFAULT_MODEL
+
+        /** Clamps a requested UI scale and snaps it to 0.05 steps (0.85x..1.2x). */
+        fun normalizeScale(scale: Float): Float = dev.leakcode.core.settings.DisplayPolicy.normalizeScale(scale)
+
         private const val KEY_PROVIDERS = "providers_json"
         private const val KEY_BASE = "base_url"
         private const val KEY_MODEL = "model_id"
@@ -1478,6 +1846,10 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         private const val KEY_PROTECT_SUMMARY = "protect_summary"
         private const val KEY_RECENT_SEARCHES = "recent_searches"
         private const val KEY_FAVORITE_MODELS = "favorite_models"
+        private const val KEY_AMOLED_BLACK = "display_amoled_black"
+        private const val KEY_UI_SCALE = "display_ui_scale"
+        private const val KEY_WEBUI_TOKEN = "webui_token"
+        private const val KEY_WEBUI_PORT = "webui_port"
         private const val MAX_RECENT_SEARCHES = 8
         private const val STREAM_FLUSH_MS = 50L
         /** ZappCode's FREE_WALL_HOPS_MAX: two fresh-exit hops per wall, then pause. */

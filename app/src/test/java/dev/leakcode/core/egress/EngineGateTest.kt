@@ -30,6 +30,45 @@ class EngineGateTest {
         assertTrue(ready(vpnConsent = true, needsVpn = true))
     }
 
+    @Test
+    fun `companion lane can replace termux pairing`() {
+        val companion = EngineGate.engineReady(
+            termuxInstalled = false,
+            termuxPermission = false,
+            laneOk = true,
+            shizukuReady = true,
+            protectApplied = true,
+            vpnConsent = true,
+            needsVpn = true,
+            companionAvailable = true,
+        )
+        assertTrue(companion)
+        assertFalse(
+            EngineGate.engineReady(
+                termuxInstalled = false,
+                termuxPermission = false,
+                laneOk = false,
+                shizukuReady = true,
+                protectApplied = true,
+                vpnConsent = true,
+                needsVpn = true,
+                companionAvailable = true,
+            ),
+        )
+        assertFalse(
+            EngineGate.engineReady(
+                termuxInstalled = false,
+                termuxPermission = false,
+                laneOk = true,
+                shizukuReady = true,
+                protectApplied = true,
+                vpnConsent = true,
+                needsVpn = true,
+                companionAvailable = false,
+            ),
+        )
+    }
+
     private fun ready(
         termuxInstalled: Boolean = true,
         termuxPermission: Boolean = true,
@@ -38,6 +77,7 @@ class EngineGateTest {
         protectApplied: Boolean = true,
         vpnConsent: Boolean = true,
         needsVpn: Boolean = true,
+        companionAvailable: Boolean = false,
     ): Boolean = EngineGate.engineReady(
         termuxInstalled = termuxInstalled,
         termuxPermission = termuxPermission,
@@ -46,5 +86,6 @@ class EngineGateTest {
         protectApplied = protectApplied,
         vpnConsent = vpnConsent,
         needsVpn = needsVpn,
+        companionAvailable = companionAvailable,
     )
 }

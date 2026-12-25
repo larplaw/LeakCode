@@ -63,27 +63,37 @@ object WarpIdentityCodec {
         )
 }
 
-/** Builds the WireGuard config that routes only Termux through fresh WARP. */
+/** Builds the WireGuard config that routes only the installed lane UID(s) through fresh WARP. */
 object WarpConfigBuilder {
     const val MTU = 1280
     const val DNS_V6 = "2606:4700:4700::1111"
     const val DNS_V4 = "1.1.1.1"
     const val TERMUX_PACKAGE = "com.termux"
+    const val COMPANION_PACKAGE = "dev.leakcode.lane"
 
-    fun build(identity: WarpIdentity): Config = build(
+    fun build(
+        identity: WarpIdentity,
+        applications: List<String> = listOf(TERMUX_PACKAGE),
+    ): Config = build(
         endpoint = identity.endpoint,
         ourV6 = identity.v6,
         ourV4 = identity.v4,
         privHex = identity.privHex,
         peerPubHex = identity.peerPubHex,
+        applications = applications,
     )
 
-    fun build(reg: WarpRegistration, privHex: String): Config = build(
+    fun build(
+        reg: WarpRegistration,
+        privHex: String,
+        applications: List<String> = listOf(TERMUX_PACKAGE),
+    ): Config = build(
         endpoint = reg.endpoint,
         ourV6 = reg.ourV6,
         ourV4 = reg.ourV4,
         privHex = privHex,
         peerPubHex = reg.peerPubHex,
+        applications = applications,
     )
 
     fun build(
@@ -92,14 +102,17 @@ object WarpConfigBuilder {
         ourV4: String?,
         privHex: String,
         peerPubHex: String,
+        applications: List<String> = listOf(TERMUX_PACKAGE),
     ): Config {
         val ifaceBuilder = Interface.Builder()
             .addAddress(InetNetwork.parse(cidr(ourV6, 128)))
             .addDnsServer(InetAddress.getByName(DNS_V6))
             .addDnsServer(InetAddress.getByName(DNS_V4))
-            .includeApplication(TERMUX_PACKAGE)
             .setKeyPair(KeyPair(Key.fromBytes(CloudflareRegister.hexToBytes(privHex))))
             .setMtu(MTU)
+        for (pkg in applications.distinct()) {
+            ifaceBuilder.includeApplication(pkg)
+        }
         if (!ourV4.isNullOrBlank()) {
             ifaceBuilder.addAddress(InetNetwork.parse(cidr(ourV4, 32)))
         }
