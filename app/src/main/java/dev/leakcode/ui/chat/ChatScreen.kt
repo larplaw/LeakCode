@@ -1,6 +1,7 @@
 package dev.leakcode.ui.chat
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -146,6 +147,7 @@ import dev.leakcode.ui.theme.LeakRadius
 import dev.leakcode.ui.theme.LeakTapTarget
 import dev.leakcode.ui.theme.LocalPerformanceMode
 import dev.leakcode.ui.theme.glassBorder
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -178,6 +180,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val unlimited by vm.unlimited.collectAsState()
     val connection by vm.connection.collectAsState()
     val installEvent by vm.installEvent.collectAsState()
+    val vpnConsentEvent by vm.vpnConsentEvent.collectAsState()
     val display by vm.display.collectAsState()
     val guard by vm.guard.collectAsState()
     val webUi by vm.webUi.collectAsState()
@@ -212,6 +215,11 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
             vm.importSetupQr(contents)
         }
     }
+    val vpnConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        vm.vpnConsentResult(result.resultCode == Activity.RESULT_OK)
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -224,6 +232,19 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
         val intent = installEvent ?: return@LaunchedEffect
         runCatching { context.startActivity(intent) }
         vm.consumeInstallEvent()
+    }
+    LaunchedEffect(vpnConsentEvent) {
+        val intent = vpnConsentEvent ?: return@LaunchedEffect
+        vm.consumeVpnConsentEvent()
+        runCatching { vpnConsentLauncher.launch(intent) }
+            .onFailure { vm.vpnConsentLaunchFailed(it.message ?: it.javaClass.simpleName) }
+    }
+    LaunchedEffect(selectedTab, enginePaired) {
+        if (!enginePaired || selectedTab != AppTab.SETTINGS) return@LaunchedEffect
+        while (true) {
+            delay(1500)
+            vm.refreshConnectionStatus()
+        }
     }
 
     val snow = settings.holiday && settings.snow && !settings.performanceMode
@@ -409,6 +430,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                         },
                         onStartLane = vm::startLane,
                         onRequestVpnConsent = vm::requestVpnConsent,
+                        onOpenVpnSettings = vm::openVpnSettings,
                         onShizukuPermission = vm::requestShizukuPermission,
                         onOpenShizuku = vm::openShizuku,
                         onProtect = vm::protectDevice,
@@ -534,6 +556,7 @@ private fun EngineSetupGate(vm: ChatViewModel) {
         onProtect = vm::protectDevice,
         onOpenChat = vm::completeEngineSetup,
         onInstallCompanion = vm::installCompanion,
+        onOpenVpnSettings = vm::openVpnSettings,
     )
 }
 

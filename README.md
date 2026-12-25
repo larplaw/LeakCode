@@ -18,11 +18,11 @@ own keys to any OpenAI-compatible provider.
 
 **[Download the latest release APK](https://github.com/larplaw/LeakCode/releases/latest)**
 
-The current release is **v2.0.1**, a signed release APK for Android 8.0+ (API 26+).
+The current release is **v2.0.2**, a signed release APK for Android 8.0+ (API 26+).
 You can also browse the [Releases](https://github.com/larplaw/LeakCode/releases)
 page for release notes and assets.
 
-1. Download `LeakCode-v2.0.1.apk`.
+1. Download `LeakCode-v2.0.2.apk`.
 2. Allow installs from unknown apps for your browser or file manager.
 3. Install it on your Android device. Package name: `dev.leakcode`.
 

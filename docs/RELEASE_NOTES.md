@@ -1,34 +1,37 @@
-# LeakCode v2.0.1
+# LeakCode v2.0.2
 
-LeakCode v2.0.1 removes the mandatory pairing gate and speeds up engine
-startup. Chat now opens immediately and uses the selected provider directly;
-the companion lane, embedded Termux fallback, WARP VPN consent and Shizuku
-Protect are optional steps that can be finished at any time.
+LeakCode v2.0.2 keeps chat usable without optional engine pairing and fixes
+the two failure modes that made a Free-model turn look broken: a silent
+long usage-limit hold and an unclear Android VPN consent prompt.
 
 ## Fixes
 
-- **Chat is never blocked by pairing.** `EngineGate.engineReady` no longer
-  checks Shizuku or Protect, and the onboarding screen always offers
-  *Continue to chat* even when the lane, VPN consent or Shizuku are missing.
-  Skipping first-run setup no longer returns you to the gate later.
-- **Shizuku Protect is truly optional.** Onboarding no longer auto-prompts for
-  Shizuku permission or auto-runs Protect. Protect remains a manual action in
-  setup and Settings.
-- **Faster engine start.** Onboarding starts the lane and pins provider calls
-  to it without registering a fresh Cloudflare WARP identity or running the
-  full rotation ladder. Fresh WARP registration and proof stay deferred to the
-  first wall or manual rotate.
-- **Single-flight status refresh.** The 1.5 second setup poll now coalesces
-  overlapping refreshes and never calls `activateLane()` from a status read,
-  so polling cannot pile up behind the lane mutex.
-- **Optional lane background start.** Leaving setup starts a paired lane in
-  the background when any needed VPN consent is already present. If the lane
-  is skipped, provider calls use the direct route until it is started from
-  Settings > Connection & recovery.
-- **Docs match behavior.** README and release copy describe Shizuku Protect as
-  optional and never required for chat or engine setup.
+- **Usage-limit holds are explained in chat.** When a Free model is metered,
+  the turn now adds a visible message with the provider's countdown, the exit
+  rotation failure if one happened (for example missing VPN consent or an
+  offline lane), and the ways out: allow WARP VPN and start the lane, add your
+  own provider/API key, or tap the X button next to the input to cancel the
+  wait. The status line now reads
+  `Free usage limit ... auto-retry in mm:ss (tap X to cancel)` instead of the
+  unexplained `Free window ... resuming`.
+- **Android VPN consent has a clear flow.** `Allow WARP VPN` now opens
+  Android's own system `Connection request` dialog through an activity-result
+  launcher. Granting, cancelling, or a launch failure each reports what
+  happened. `Open VPN settings` actions in both setup and Settings are the
+  fallback when the system prompt cannot be shown. Copy in setup and Settings
+  explains that the permission is used only for the lane's WARP tunnel and
+  that chat works without it.
+- **Settings keeps connection status fresh.** While Settings is open, lane,
+  VPN consent, tunnel and pairing status refresh periodically instead of
+  waiting for a manual refresh. Granting VPN consent starts the lane
+  automatically when pairing is already complete.
+- **No pairing gate.** Carried from v2.0.1: `EngineGate.engineReady` checks
+  only lane pairing, lane health and WARP consent when needed; Shizuku Protect
+  is never required. Onboarding always offers *Continue to chat*, and engine
+  setup no longer registers a fresh WARP identity or runs the rotation ladder
+  during startup.
 
-## Kept from v2.0.0
+## Kept from v2.0.0 / v2.0.1
 
 - Keyless Free models, BYOK/custom providers, streaming chat and Stop.
 - Companion lane on `127.0.0.1:41988` with embedded Termux fallback.
@@ -41,18 +44,19 @@ Protect are optional steps that can be finished at any time.
 
 ## Install
 
-1. Download `LeakCode-v2.0.1.apk` from this release.
+1. Download `LeakCode-v2.0.2.apk` from this release.
 2. Allow installs from unknown apps for your browser or file manager.
-3. Install on Android 8.0 or newer (`dev.leakcode`).
+3. Install on Android 8.0 or newer (`dev.leakcode`). Installing over v2.0.0 or
+   v2.0.1 with the same release signature upgrades both the app and companion.
 
 Release builds are signed with the LeakCode release key. The embedded
 companion APK is signed with the same key. If a differently signed debug copy
 is installed, uninstall it first.
 
-After installing, chat works immediately. If you want exit rotation, open the
-optional engine setup (or Settings > Connection & recovery), install the lane
-companion or embedded Termux fallback, allow WARP VPN when WARP rotation is on,
-and start the lane. Shizuku Protect is optional.
+After installing, chat works immediately. For exit rotation, open the optional
+engine setup (or Settings > Connection & recovery), install the lane companion
+or embedded Termux fallback, tap *Allow WARP VPN (system prompt)* and accept
+Android's VPN dialog, then start the lane. Shizuku Protect is optional.
 
 ## Known limits
 
@@ -62,16 +66,19 @@ and start the lane. Shizuku Protect is optional.
   on devices where it cannot run.
 - Both app and companion must come from the same signed release so the signature
   permission and install upgrade work.
+- The built-in Free endpoint is keyless and can enforce its own IP/account
+  usage window. A fresh exit may not bypass it if the provider meters the
+  account or region; use your own provider/API key for guaranteed access.
+- WARP rotation requires Android VPN consent and a running lane. If another
+  app already occupies `127.0.0.1:41988`, stop that lane first or expect
+  LeakCode to treat it as the running lane.
+- Shizuku Protect requires the Shizuku app and its server running. LeakCode
+  never bundles Shizuku.
 - The local WebUI is loopback-only and stops when the app's ViewModel is
   cleared.
 - Setup QR never transfers API keys; add keys locally on the destination device.
 - The update checker reports and links to GitHub only; manual download and
   verification are required.
-- Shizuku Protect requires the Shizuku app and its server running. LeakCode
-  never bundles Shizuku.
-- WARP rotation requires Android VPN consent. Fresh WARP registration uses
-  Cloudflare's keyless API and may be rate limited. Tor mode uses the lane's
-  built-in Tor support; the first circuit can take several seconds.
 - No export/import or cloud sync for chats, no tool execution or bundled agent
-  engine, and holds/turns do not resume after the app process is killed.
+  engine, and in-flight holds do not resume after the app process is killed.
 - Chat is single-flight (no steer or queue setting yet).

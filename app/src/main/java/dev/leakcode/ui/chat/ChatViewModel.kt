@@ -269,9 +269,13 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _qrMessage = MutableStateFlow("")
     val qrMessage: StateFlow<String> = _qrMessage.asStateFlow()
 
-    /** One-shot install intent (Termux APK or the unknown-sources settings page). */
+    /** One-shot install intent (Termux APK, companion APK, or unknown-sources page). */
     private val _installEvent = MutableStateFlow<Intent?>(null)
     val installEvent: StateFlow<Intent?> = _installEvent.asStateFlow()
+
+    /** One-shot Android VPN consent prompt for the embedded WARP tunnel. */
+    private val _vpnConsentEvent = MutableStateFlow<Intent?>(null)
+    val vpnConsentEvent: StateFlow<Intent?> = _vpnConsentEvent.asStateFlow()
 
     private val warp = WarpController(app)
     private val laneManager = LaneManager(app, warp) { customModeFromSettings() }
@@ -313,6 +317,10 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     private var autoContinueJob: Job? = null
     private var autoResumeJob: Job? = null
     private var autoResumeAttempt = 0
+    /** Visible explanation bubble while a long Clock hold is pending, if any. */
+    private var holdNoticeId: Long? = null
+    /** Last exit-rotation failure in this turn, folded into the hold explanation. */
+    private var lastRotationFailure: String? = null
 
     /** Local loopback dashboard hub; snapshots read state without secrets. */
     private val webUiHub = object : WebUiHub {
@@ -1000,16 +1008,78 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Opens Android's VPN consent dialog for the embedded WARP tunnel. */
+    /**
+     * Prepares Android's system VPN consent prompt for the embedded WARP
+     * tunnel. ChatScreen launches it with startActivityForResult so Allow and
+     * Cancel both feed back into [vpnConsentResult].
+     */
     fun requestVpnConsent() {
         val intent = warp.consentIntent()
         if (intent == null) {
-            setConnMessage("VPN consent already granted.")
+            setConnMessage(
+                if (warp.hasConsent()) "Android VPN permission is already granted."
+                else "Android's VPN prompt is unavailable on this device. Open VPN settings and allow LeakCode there.",
+            )
             refreshConnectionStatus()
             return
         }
-        _installEvent.value = intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        setConnMessage("Allow LeakCode's WARP tunnel, then come back to start the lane.")
+        _vpnConsentEvent.value = intent
+        setConnMessage(
+            "Android will open its system VPN dialog (Connection request) for LeakCode. Tap OK to allow WARP exit rotation; chat works without it.",
+        )
+    }
+
+    fun consumeVpnConsentEvent() {
+        _vpnConsentEvent.value = null
+    }
+
+    /** Handles the Android VPN consent dialog result reported by ChatScreen. */
+    fun vpnConsentResult(resultOk: Boolean) {
+        val granted = resultOk || warp.hasConsent()
+        refreshConnectionStatus()
+        if (!granted) {
+            setConnMessage(
+                "VPN permission was cancelled. Chat still works without it; allow WARP VPN again when you want fresh-exit rotation.",
+            )
+            return
+        }
+        setConnMessage("Android VPN permission granted. WARP exit rotation is available when the lane is running.")
+        if (!_enginePaired.value || _connection.value.busy) return
+        val u = _unlimited.value
+        val needsVpn = EngineGate.needsVpn(u.master, u.rotateOnLimit, u.egressMode)
+        val lanePaired = CompanionLane.available(app) ||
+            (TermuxRelay.installed(app) && TermuxRelay.permissionGranted(app))
+        if (needsVpn && lanePaired && !_connection.value.laneOk && warp.hasConsent()) {
+            startEngineSetup()
+        }
+    }
+
+    /** Called when no Activity can show the system VPN prompt. */
+    fun vpnConsentLaunchFailed(detail: String?) {
+        val reason = detail?.takeIf { it.isNotBlank() }
+        setConnMessage(
+            "Could not open Android's system VPN dialog" +
+                (reason?.let { " ($it)" } ?: "") +
+                ". Use Open VPN settings below or open Android VPN settings, allow LeakCode there, then refresh.",
+        )
+        refreshConnectionStatus()
+    }
+
+    /** Opens Android's VPN settings as a fallback when the system prompt fails. */
+    fun openVpnSettings() {
+        val intents = listOf(
+            Intent(Settings.ACTION_VPN_SETTINGS),
+            Intent(Settings.ACTION_WIRELESS_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        val opened = intents.any { intent ->
+            runCatching { app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        }
+        setConnMessage(
+            if (opened) "Opened Android VPN settings. Allow LeakCode there if listed, then come back and refresh."
+            else "Could not open Android VPN settings.",
+        )
+        refreshConnectionStatus()
     }
 
     /** Records the outcome of the Termux RUN_COMMAND runtime permission request. */
@@ -1405,6 +1475,15 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         autoContinueJob = null
         autoResumeJob?.cancel()
         autoResumeJob = null
+        lastRotationFailure = null
+        clearHoldNotice()
+    }
+
+    /** Removes the transient long-hold explanation once the turn moves on. */
+    private fun clearHoldNotice() {
+        val id = holdNoticeId ?: return
+        holdNoticeId = null
+        _items.value = _items.value.filterNot { it.id == id }
     }
 
     private fun providerIsFree(id: String?): Boolean {
@@ -1480,6 +1559,8 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun startTurn() {
         val form = _form.value
+        clearHoldNotice()
+        lastRotationFailure = null
         thinkingId = null
         val assistantId = append(Kind.ASSISTANT, "")
         _busy.value = true
@@ -1619,6 +1700,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         if (activeAssistantId != assistantId) return
         when (event) {
             is TurnEvent.TextDelta -> {
+                clearHoldNotice()
                 if (_latencyMs.value == null && sendStartedAt > 0L) {
                     _latencyMs.value = (System.currentTimeMillis() - sendStartedAt).toInt().coerceAtLeast(0)
                 }
@@ -1627,8 +1709,40 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             is TurnEvent.ThinkingDelta -> appendTo(thinkingIdFor(assistantId), event.text)
             is TurnEvent.Held -> {
                 val remaining = Classifier.formatRemaining(event.until - System.currentTimeMillis())
-                recordDecision("hold ${providerLabel(event.providerId)}")
-                _status.value = "Free window on ${providerLabel(event.providerId)} — resuming in $remaining"
+                val label = providerLabel(event.providerId)
+                val free = providerIsFree(event.providerId)
+                recordDecision("hold $label")
+                _status.value = if (free) {
+                    "Free usage limit on $label — auto-retry in $remaining (tap X to cancel)"
+                } else {
+                    "Usage limit on $label — auto-retry in $remaining (tap X to cancel)"
+                }
+                val notice = buildString {
+                    if (free) {
+                        append("Free usage limit reached on $label. The free endpoint asked to wait $remaining.")
+                    } else {
+                        append("Usage limit reached on $label. The provider asked to wait $remaining.")
+                    }
+                    lastRotationFailure?.takeIf { it.isNotBlank() }?.let {
+                        append(" Exit rotation failed: $it.")
+                    }
+                    if (free) {
+                        append(
+                            " To skip the wait, allow WARP VPN and start the lane in Settings > Connection & recovery, " +
+                                "or add your own provider/API key in Settings > Models & provider.",
+                        )
+                    }
+                    append(" Tap the X button next to the input to cancel this wait.")
+                }
+                val existing = holdNoticeId
+                if (existing == null) {
+                    holdNoticeId = append(Kind.ERROR, notice)
+                } else {
+                    _items.value = _items.value.map { item ->
+                        if (item.id == existing) item.copy(text = notice) else item
+                    }
+                }
+                persistCurrent()
             }
             is TurnEvent.Failover -> {
                 recordStrike("failover -> ${providerLabel(event.to)}")
@@ -1638,13 +1752,16 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             is TurnEvent.Rotating -> {
                 lockoutStore.record(if (providerIsFree(event.providerId)) "free-limit" else "usage_limit")
                 recordStrike("rotating exit")
+                lastRotationFailure = null
                 _status.value = "Exit metered on ${providerLabel(event.providerId)} — rotating exit…"
             }
             is TurnEvent.Rotated -> {
+                lastRotationFailure = null
                 recordRepair("rotated -> ${event.egressIp ?: "?"}")
                 _status.value = "New exit ${event.egressIp ?: "?"} — retrying ${providerLabel(event.providerId)}"
             }
             is TurnEvent.RotateFailed -> {
+                lastRotationFailure = event.message
                 recordStrike("rotation failed: ${event.message}")
                 _status.value = "Rotation failed (${event.message}) — falling back"
             }
@@ -1670,6 +1787,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             }
             is TurnEvent.Finished -> {
                 flushStreamNow()
+                clearHoldNotice()
                 dropEmptyReply(assistantId)
                 dropThinking()
                 _busy.value = false
@@ -1707,6 +1825,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             }
             is TurnEvent.Blocked -> {
                 flushStreamNow()
+                clearHoldNotice()
                 _status.value = null
                 _busy.value = false
                 activeJob = null
@@ -1726,6 +1845,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             }
             is TurnEvent.Failed -> {
                 flushStreamNow()
+                clearHoldNotice()
                 _status.value = null
                 _busy.value = false
                 activeJob = null

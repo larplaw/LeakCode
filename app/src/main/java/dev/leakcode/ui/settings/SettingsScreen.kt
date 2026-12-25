@@ -66,6 +66,7 @@ fun SettingsScreen(
     onRequestTermuxPermission: () -> Unit = {},
     onStartLane: () -> Unit = {},
     onRequestVpnConsent: () -> Unit = {},
+    onOpenVpnSettings: () -> Unit = {},
     onShizukuPermission: () -> Unit = {},
     onOpenShizuku: () -> Unit = {},
     onProtect: () -> Unit = {},
@@ -328,7 +329,10 @@ fun SettingsScreen(
                     Text("1. Install lane companion", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                 }
                 TextButton(onClick = onRequestVpnConsent, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
-                    Text("Allow WARP VPN", color = MaterialTheme.colorScheme.primary)
+                    Text("Allow WARP VPN (system prompt)", color = MaterialTheme.colorScheme.primary)
+                }
+                TextButton(onClick = onOpenVpnSettings, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
+                    Text("Open VPN settings", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(onClick = onStartLane, enabled = !connection.busy, modifier = Modifier.heightIn(min = LeakTapTarget)) {
                     Text("Start / restart lane", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
@@ -373,6 +377,11 @@ fun SettingsScreen(
             }
             Text(
                 "The lane companion is a small same-signature app (dev.leakcode.lane) that runs the lane in its own UID so WARP can include it while LeakCode's own sockets stay direct. Embedded Termux remains the fallback; uninstall any other Termux before installing it. Protect needs Shizuku running; it disables Transsion killers and whitelists LeakCode and the lane.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "Allow WARP VPN opens Android's own system 'Connection request' dialog. LeakCode uses that VPN permission only to build a Cloudflare WARP tunnel for the lane (exit rotation); your own provider calls stay direct and chat works without it. If the system dialog does not appear, open Android VPN settings and allow LeakCode there.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

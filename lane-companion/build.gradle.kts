@@ -19,8 +19,8 @@ android {
         applicationId = "dev.leakcode.lane"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.0.1"
+        versionCode = 5
+        versionName = "2.0.2"
     }
 
     signingConfigs {

@@ -120,6 +120,7 @@ fun EngineSetupScreen(
     onProtect: () -> Unit,
     onOpenChat: () -> Unit,
     onInstallCompanion: () -> Unit = {},
+    onOpenVpnSettings: () -> Unit = {},
 ) {
     val performance = LocalPerformanceMode.current
     val companionAvailable = connection.companionAvailable
@@ -412,12 +413,14 @@ fun EngineSetupScreen(
                             detail = if (connection.vpnConsent) {
                                 "VPN consent granted. Fresh Cloudflare WARP tunnels cover the lane UID only and are proved through the lane before use."
                             } else {
-                                "Required only to start WARP exit rotation. Android asks once; LeakCode builds fresh Cloudflare WARP identities for the lane UID only."
+                                "Required only for WARP exit rotation. The button opens Android's system VPN 'Connection request' dialog; tap OK to allow LeakCode's WARP tunnel for the lane UID only. Chat works without it."
                             },
                             done = connection.vpnConsent,
-                            actionLabel = if (connection.vpnConsent) null else "Allow WARP VPN",
+                            actionLabel = if (connection.vpnConsent) null else "Allow WARP VPN (system prompt)",
                             actionEnabled = !connection.busy,
                             onAction = onRequestVpnConsent,
+                            secondaryActionLabel = if (connection.vpnConsent) null else "Open VPN settings",
+                            onSecondaryAction = onOpenVpnSettings,
                         )
                     }
                 }
@@ -559,6 +562,8 @@ private fun SetupStep(
     actionLabel: String?,
     actionEnabled: Boolean,
     onAction: (() -> Unit)?,
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -609,6 +614,18 @@ private fun SetupStep(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            if (secondaryActionLabel != null && onSecondaryAction != null) {
+                TextButton(
+                    onClick = onSecondaryAction,
+                    enabled = actionEnabled,
+                    modifier = Modifier.heightIn(min = LeakTapTarget),
+                ) {
+                    Text(
+                        text = secondaryActionLabel,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
