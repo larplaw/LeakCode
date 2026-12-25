@@ -47,7 +47,6 @@ import dev.leakcode.core.recovery.RecoveryEngine
 import dev.leakcode.core.recovery.Wall
 import dev.leakcode.core.recovery.WallCore
 import dev.leakcode.core.rotator.LaneRotator
-import dev.leakcode.core.rotator.RouteKind
 import dev.leakcode.core.session.ConversationStore
 import dev.leakcode.core.session.SessionArchive
 import dev.leakcode.core.session.StoredItem
@@ -83,6 +82,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
 
@@ -283,6 +283,9 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Exit rotator; its [LaneRotator.client] carries every provider call. */
     private val rotator = LaneRotator(baseClient, laneManager)
+
+    private val refreshRunning = AtomicBoolean(false)
+    private val refreshPending = AtomicBoolean(false)
 
     private val _rotation = MutableStateFlow(prefs.getBoolean(KEY_ROTATE, true))
     val rotationEnabled: StateFlow<Boolean> = _rotation.asStateFlow()
@@ -510,12 +513,24 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         _welcomeSeen.value = true
     }
 
-    /** Leaves the pairing gate only when Termux, lane, Shizuku and Protect are all live. */
+    /**
+     * Leaves first-run setup and opens chat. Pairing the engine is optional;
+     * when the lane is already paired and any needed WARP consent is present,
+     * start it in the background without blocking chat.
+     */
     fun completeEngineSetup() {
-        if (!_connection.value.engineReady) return
         prefs.edit().putBoolean(KEY_ENGINE_PAIRED, true).apply()
         _enginePaired.value = true
-        refreshConnectionStatus()
+        val u = _unlimited.value
+        val needsVpn = EngineGate.needsVpn(u.master, u.rotateOnLimit, u.egressMode)
+        val lanePaired = CompanionLane.available(app) ||
+            (TermuxRelay.installed(app) && TermuxRelay.permissionGranted(app))
+        val conn = _connection.value
+        if (!conn.busy && !conn.laneOk && lanePaired && (!needsVpn || warp.hasConsent())) {
+            startEngineSetup()
+        } else {
+            refreshConnectionStatus()
+        }
     }
 
     private fun loadRecentSearches(): List<String> =
@@ -839,55 +854,65 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         refreshConnectionStatus()
     }
 
-    /** Reads Termux/lane/WARP/Shizuku state and activates the lane when rotation is on. */
+    /**
+     * Reads Termux/lane/WARP/Shizuku state without touching the active route.
+     * Single-flight with coalescing: calls while one refresh is running mark
+     * one follow-up pass instead of launching overlapping status polls.
+     */
     fun refreshConnectionStatus() {
+        refreshPending.set(true)
+        if (!refreshRunning.compareAndSet(false, true)) return
         viewModelScope.launch {
-            val st = runCatching { laneManager.status() }.getOrNull()
-            val laneOk = st?.ok == true
-            var exitIp = if (laneOk) rotator.route.egress?.ip else null
-            if (laneOk && effectiveRotationOn() && rotator.route.kind != RouteKind.PROXY) {
-                val eg = runCatching { rotator.activateLane() }.getOrNull()
-                if (eg != null) exitIp = eg.ip
+            try {
+                while (refreshPending.getAndSet(false)) {
+                    refreshConnectionStatusOnce()
+                }
+            } finally {
+                refreshRunning.set(false)
+                if (refreshPending.getAndSet(false)) refreshConnectionStatus()
             }
-            val termuxInstalled = TermuxRelay.installed(app)
-            val termuxPermission = TermuxRelay.permissionGranted(app)
-            val companionInstalled = CompanionLane.installed(app)
-            val companionAvailable = CompanionLane.available(app)
-            val vpnConsent = warp.hasConsent()
-            val shizukuState = ShizukuShell.state(app)
-            val shizukuReady = shizukuState == ShizukuShell.State.READY
-            val protectApplied = prefs.getBoolean(KEY_PROTECT_APPLIED, false)
-            val u = _unlimited.value
-            val needsVpn = EngineGate.needsVpn(u.master, u.rotateOnLimit, u.egressMode)
-            val ready = EngineGate.engineReady(
-                termuxInstalled = termuxInstalled,
-                termuxPermission = termuxPermission,
-                laneOk = laneOk,
-                shizukuReady = shizukuReady,
-                protectApplied = protectApplied,
-                vpnConsent = vpnConsent,
-                needsVpn = needsVpn,
-                companionAvailable = companionAvailable,
-            )
-            _connection.value = _connection.value.copy(
-                checked = true,
-                laneOk = laneOk,
-                laneMode = st?.mode.orEmpty(),
-                laneScope = st?.warpScope.orEmpty(),
-                exitIp = exitIp,
-                warpTunnelUp = warp.isUp(),
-                vpnConsent = vpnConsent,
-                termuxInstalled = termuxInstalled,
-                termuxPermission = termuxPermission,
-                companionInstalled = companionInstalled,
-                companionAvailable = companionAvailable,
-                shizuku = ShizukuShell.describe(app),
-                shizukuState = shizukuState.name,
-                protectApplied = protectApplied,
-                protectSummary = prefs.getString(KEY_PROTECT_SUMMARY, "") ?: "",
-                engineReady = ready,
-            )
         }
+    }
+
+    private suspend fun refreshConnectionStatusOnce() {
+        val st = runCatching { laneManager.status() }.getOrNull()
+        val laneOk = st?.ok == true
+        val exitIp = if (laneOk) rotator.route.egress?.ip else null
+        val termuxInstalled = TermuxRelay.installed(app)
+        val termuxPermission = TermuxRelay.permissionGranted(app)
+        val companionInstalled = CompanionLane.installed(app)
+        val companionAvailable = CompanionLane.available(app)
+        val vpnConsent = warp.hasConsent()
+        val shizukuState = ShizukuShell.state(app)
+        val protectApplied = prefs.getBoolean(KEY_PROTECT_APPLIED, false)
+        val u = _unlimited.value
+        val needsVpn = EngineGate.needsVpn(u.master, u.rotateOnLimit, u.egressMode)
+        val ready = EngineGate.engineReady(
+            termuxInstalled = termuxInstalled,
+            termuxPermission = termuxPermission,
+            laneOk = laneOk,
+            vpnConsent = vpnConsent,
+            needsVpn = needsVpn,
+            companionAvailable = companionAvailable,
+        )
+        _connection.value = _connection.value.copy(
+            checked = true,
+            laneOk = laneOk,
+            laneMode = st?.mode.orEmpty(),
+            laneScope = st?.warpScope.orEmpty(),
+            exitIp = exitIp,
+            warpTunnelUp = warp.isUp(),
+            vpnConsent = vpnConsent,
+            termuxInstalled = termuxInstalled,
+            termuxPermission = termuxPermission,
+            companionInstalled = companionInstalled,
+            companionAvailable = companionAvailable,
+            shizuku = ShizukuShell.describe(app),
+            shizukuState = shizukuState.name,
+            protectApplied = protectApplied,
+            protectSummary = prefs.getString(KEY_PROTECT_SUMMARY, "") ?: "",
+            engineReady = ready,
+        )
     }
 
     private fun setConnMessage(message: String) {
@@ -1056,10 +1081,10 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * First-run engine pairing: ensures the embedded Termux lane is up, applies
-     * the selected egress mode, proves an exit, and registers a fresh WARP
-     * identity when WARP mode is active. Chat stays gated until this succeeds,
-     * Shizuku Protect is applied, and the WARP VPN has consent.
+     * Optional engine start: ensures the lane is up, applies the selected
+     * egress mode and pins provider calls to the lane. It does not register a
+     * fresh WARP identity or run the full rotation ladder; that work stays
+     * deferred until the first wall or a manual rotate so onboarding stays fast.
      */
     fun startEngineSetup() {
         if (_connection.value.busy) return
@@ -1095,20 +1120,16 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         _connection.value = _connection.value.copy(message = "Applying ${mode.mode} lane mode...")
         if (!laneManager.applyMode(mode)) return "Could not apply ${mode.mode} lane mode."
-        _connection.value = _connection.value.copy(message = "Proving the lane exit...")
-        var egress = runCatching { rotator.activateLane() }.getOrNull()
-        if (effectiveRotationOn() && mode.mode == EgressMode.MODE_WARP) {
-            _connection.value = _connection.value.copy(message = "Registering a fresh WARP exit...")
-            runCatching { rotator.rotate() }
-            // rotate() restores direct on failure; always re-pin provider calls to the lane.
-            val laneEgress = runCatching { rotator.activateLane() }.getOrNull()
-            if (laneEgress != null) egress = laneEgress
+        if (!effectiveRotationOn()) {
+            return "Lane running on 127.0.0.1:${TermuxScripts.LANE_PORT}. Rotation is off."
         }
+        _connection.value = _connection.value.copy(message = "Proving the lane exit...")
+        val egress = runCatching { rotator.activateLane() }.getOrNull()
         val ip = egress?.ip
         return if (ip.isNullOrBlank()) {
-            "Engine running on lane ${mode.mode}, exit not proven yet."
+            "Lane running on ${mode.mode}; exit not proven yet. Chat still works directly."
         } else {
-            "Engine running. Exit $ip via ${mode.mode}."
+            "Lane running. Exit $ip via ${mode.mode}."
         }
     }
 

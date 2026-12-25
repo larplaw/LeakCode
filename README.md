@@ -18,11 +18,11 @@ own keys to any OpenAI-compatible provider.
 
 **[Download the latest release APK](https://github.com/larplaw/LeakCode/releases/latest)**
 
-The current release is **v2.0.0**, a signed release APK for Android 8.0+ (API 26+).
+The current release is **v2.0.1**, a signed release APK for Android 8.0+ (API 26+).
 You can also browse the [Releases](https://github.com/larplaw/LeakCode/releases)
 page for release notes and assets.
 
-1. Download `LeakCode-v2.0.0.apk`.
+1. Download `LeakCode-v2.0.1.apk`.
 2. Allow installs from unknown apps for your browser or file manager.
 3. Install it on your Android device. Package name: `dev.leakcode`.
 
@@ -51,7 +51,7 @@ key, uninstall it first. Release builds use the LeakCode release key.
 | Setup QR | Share or scan setup QR codes carrying provider names, endpoints and model ids only. API keys, WARP credentials and lane secrets are never included |
 | Updates | Settings checks `github.com/larplaw/LeakCode` releases with a numeric version compare and opens the release page; it never downloads or installs an APK automatically |
 | Display | AMOLED black switch and 85%-120% UI scale applied immediately across chat, setup and settings |
-| Shizuku Protect | Optional Shizuku user-service shell runs Protect: disable Transsion power killers (RMS only with Shield), whitelist LeakCode and the lane runtime from Doze, active standby bucket, allow background activity |
+| Shizuku Protect | Optional Shizuku user-service shell runs Protect: disable Transsion power killers (RMS only with Shield), whitelist LeakCode and the lane runtime from Doze, active standby bucket, allow background activity. Never required for chat or engine setup |
 | Compaction | 85 percent trigger and `Size` retry use deterministic sliding-window trimming to about 60 percent of the active model's window; failover recomputes the ratio for the target provider's window |
 | Stop and cancel | The send button becomes Stop during a reply and cancels the OkHttp call, keeping partial text |
 | Sessions | Auto-save to app-private `files/conversations.json` (newest 50, atomic replace); drawer lists chats with New chat, Clear current chat, and Delete; search spans every saved session |
@@ -60,13 +60,17 @@ key, uninstall it first. Release builds use the LeakCode release key.
 
 ### Using LeakCode
 
-- **First launch, pair the engine first:** a standard-user card opens first,
-  then the pairing gate stages and installs the small companion lane APK. If
-  the companion cannot be installed, it falls back to the embedded universal
-  Termux APK. Pair Termux `RUN_COMMAND` only for that fallback, pair Shizuku
-  and apply Protect, grant WARP VPN consent, and start the lane with a fresh
-  WARP exit. Chat unlocks only when the lane is paired, Shizuku Protect is
-  applied, and (while WARP rotation is on) VPN consent is granted.
+- **First launch, chat works immediately:** a standard-user card opens first,
+  then the optional engine setup screen. Chat and your selected provider work
+  without the engine; tap *Continue to chat* at any time. If you want exit
+  rotation, that screen can stage the small same-signature companion lane APK
+  (with the embedded universal Termux APK as fallback), pair Termux
+  `RUN_COMMAND` only for that fallback, grant WARP VPN consent for WARP
+  rotation, and start the lane on `127.0.0.1:41988`. Shizuku Protect is
+  optional and never blocks chat; install and start Shizuku only if you want
+  its background keep-alive. Starting the lane does not register a fresh WARP
+  exit during onboarding; that stays deferred to the first wall or a manual
+  rotate.
 - **Chat:** the app starts on the built-in keyless Free model. No key is
   required for Free models.
 - **Model picker:** tap the model row to search and switch between the Free
@@ -91,8 +95,9 @@ key, uninstall it first. Release builds use the LeakCode release key.
   Allow WARP VPN, Start / restart lane, plus the Termux fallback actions
   (Install Termux, Allow relay, Enable external apps) and Shizuku Protect.
   Uninstall any other Termux before installing the fallback because it uses the
-  `com.termux` package. If the lane or pairing drops later, LeakCode returns to
-  the pairing gate until the engine is live again.
+  `com.termux` package. If the lane or pairing drops later, chat keeps working
+  directly and the lane can be restarted here or finished during a later
+  session. Shizuku Protect is optional here and remains a manual action.
 - **Setup QR:** Settings > Setup QR shares the current provider setup as a QR
   image or opens the camera scanner to import one. Imported providers have no
   keys; add keys locally if a provider needs one. Keys are never put in a QR

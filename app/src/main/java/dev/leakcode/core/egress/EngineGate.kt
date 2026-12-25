@@ -1,10 +1,10 @@
 package dev.leakcode.core.egress
 
 /**
- * Pure first-run gate logic. LeakCode pairs Termux (embedded install,
- * RUN_COMMAND permission, external-apps property, running lane) and Shizuku
- * (permission, Protect applied) before chat is unlocked, mirroring ZappCode's
- * engine-first onboarding. WARP VPN consent is additionally required only
+ * Pure engine status logic. Chat and provider calls never wait for the lane:
+ * when no lane is paired, turns use the direct route. The lane pairing is
+ * optional and can be started later from setup or Settings. Shizuku Protect is
+ * best-effort and never part of this gate. WARP VPN consent is required only
  * while WARP rotation is enabled.
  */
 object EngineGate {
@@ -21,14 +21,10 @@ object EngineGate {
         termuxInstalled: Boolean,
         termuxPermission: Boolean,
         laneOk: Boolean,
-        shizukuReady: Boolean,
-        protectApplied: Boolean,
         vpnConsent: Boolean,
         needsVpn: Boolean,
         companionAvailable: Boolean = false,
     ): Boolean = lanePairingReady(termuxInstalled, termuxPermission, companionAvailable) &&
         laneOk &&
-        shizukuReady &&
-        protectApplied &&
         (!needsVpn || vpnConsent)
 }

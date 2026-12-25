@@ -241,7 +241,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
         return
     }
 
-    if (!connection.engineReady || !enginePaired) {
+    if (!enginePaired) {
         EngineSetupGate(vm)
         return
     }

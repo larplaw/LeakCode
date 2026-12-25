@@ -14,13 +14,18 @@ class EngineGateTest {
     }
 
     @Test
-    fun engineReadyRequiresBothPairingsAndLane() {
+    fun engineReadyRequiresLanePairingAndLaneStatus() {
         assertTrue(ready())
         assertFalse(ready(termuxInstalled = false))
         assertFalse(ready(termuxPermission = false))
         assertFalse(ready(laneOk = false))
-        assertFalse(ready(shizukuReady = false))
-        assertFalse(ready(protectApplied = false))
+    }
+
+    @Test
+    fun engineReadyDoesNotRequireShizukuOrProtect() {
+        // Shizuku and Protect are intentionally absent from the engine gate:
+        // chat always works without them and they stay best-effort.
+        assertTrue(ready())
     }
 
     @Test
@@ -36,8 +41,6 @@ class EngineGateTest {
             termuxInstalled = false,
             termuxPermission = false,
             laneOk = true,
-            shizukuReady = true,
-            protectApplied = true,
             vpnConsent = true,
             needsVpn = true,
             companionAvailable = true,
@@ -48,8 +51,6 @@ class EngineGateTest {
                 termuxInstalled = false,
                 termuxPermission = false,
                 laneOk = false,
-                shizukuReady = true,
-                protectApplied = true,
                 vpnConsent = true,
                 needsVpn = true,
                 companionAvailable = true,
@@ -60,8 +61,6 @@ class EngineGateTest {
                 termuxInstalled = false,
                 termuxPermission = false,
                 laneOk = true,
-                shizukuReady = true,
-                protectApplied = true,
                 vpnConsent = true,
                 needsVpn = true,
                 companionAvailable = false,
@@ -73,8 +72,6 @@ class EngineGateTest {
         termuxInstalled: Boolean = true,
         termuxPermission: Boolean = true,
         laneOk: Boolean = true,
-        shizukuReady: Boolean = true,
-        protectApplied: Boolean = true,
         vpnConsent: Boolean = true,
         needsVpn: Boolean = true,
         companionAvailable: Boolean = false,
@@ -82,8 +79,6 @@ class EngineGateTest {
         termuxInstalled = termuxInstalled,
         termuxPermission = termuxPermission,
         laneOk = laneOk,
-        shizukuReady = shizukuReady,
-        protectApplied = protectApplied,
         vpnConsent = vpnConsent,
         needsVpn = needsVpn,
         companionAvailable = companionAvailable,

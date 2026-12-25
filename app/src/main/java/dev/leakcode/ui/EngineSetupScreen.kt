@@ -99,15 +99,10 @@ fun EngineSplashScreen() {
 }
 
 /**
- * First-run pairing gate. Chat is not reachable until the embedded Termux
- * install is paired (RUN_COMMAND permission plus the one-line external-apps
- * setup), the lane is running and proven, Shizuku is allowed and Protect has
- * been applied, and WARP VPN consent is granted while WARP rotation is on.
- *
- * Every step auto-fires once when its prerequisite is met, re-checks on
- * resume, and can still be driven by its button. The engine start retries on
- * each resume after the Termux setup is done, so returning from Termux or the
- * VPN dialog continues the flow.
+ * Optional first-run engine setup. Chat is always one tap away: the lane
+ * companion, embedded Termux fallback, Shizuku Protect and WARP VPN consent
+ * are all optional best-effort steps and can be finished later in Settings.
+ * Nothing here blocks chat, and Shizuku is never required.
  */
 @Composable
 fun EngineSetupScreen(
@@ -157,8 +152,9 @@ fun EngineSetupScreen(
     }
 
     var elapsed by remember { mutableStateOf(0) }
-    LaunchedEffect(connection.engineReady) {
-        if (!connection.engineReady) {
+    LaunchedEffect(connection.busy, connection.engineReady) {
+        elapsed = 0
+        if (connection.busy && !connection.engineReady) {
             while (true) {
                 delay(1000)
                 elapsed++
@@ -166,25 +162,8 @@ fun EngineSetupScreen(
         }
     }
 
-    // Stage the bundled lane companion once when the gate first opens.
-    var autoCompanionFired by remember { mutableStateOf(false) }
-    LaunchedEffect(connection.companionInstalled, connection.companionAvailable) {
-        if (!companionAvailable && !connection.companionInstalled && !connection.busy && !autoCompanionFired) {
-            autoCompanionFired = true
-            onInstallCompanion()
-        }
-    }
-
-    // Ask for Termux RUN_COMMAND permission once only when using the fallback.
-    var autoPermissionFired by remember { mutableStateOf(false) }
-    LaunchedEffect(companionAvailable, connection.termuxInstalled, connection.termuxPermission) {
-        if (!companionAvailable && connection.termuxInstalled && !connection.termuxPermission && !autoPermissionFired) {
-            autoPermissionFired = true
-            onRequestTermuxPermission()
-        }
-    }
-
-    // Start or retry the engine when lane pairing is done and VPN is allowed.
+    // Start or retry the optional lane when lane pairing is done and any
+    // needed VPN consent is present. Nothing here blocks opening chat.
     val canStart = lanePaired &&
         (!needsVpn || connection.vpnConsent) &&
         !connection.laneOk
@@ -204,31 +183,6 @@ fun EngineSetupScreen(
         if (canStart && !connection.busy && !connection.engineReady && lastStartKey != startKey) {
             lastStartKey = startKey
             onStartEngine()
-        }
-    }
-
-    // Prompt Shizuku permission once per resume when the server is already up.
-    val shizukuKey = "$resumeTick:${connection.shizukuState}"
-    var lastShizukuKey by remember { mutableStateOf("") }
-    LaunchedEffect(resumeTick, connection.shizukuState, connection.busy) {
-        if (connection.shizukuState == ShizukuShell.State.NO_PERMISSION.name &&
-            !connection.busy &&
-            lastShizukuKey != shizukuKey
-        ) {
-            lastShizukuKey = shizukuKey
-            onShizukuPermission()
-        }
-    }
-
-    // Apply Protect automatically once Shizuku is granted.
-    val protectKey = "$resumeTick:${connection.shizukuState}:${connection.protectApplied}"
-    var lastProtectKey by remember { mutableStateOf("") }
-    LaunchedEffect(resumeTick, connection.shizukuState, connection.protectApplied, connection.busy) {
-        if (shizukuReady && !connection.protectApplied && !connection.busy &&
-            lastProtectKey != protectKey
-        ) {
-            lastProtectKey = protectKey
-            onProtect()
         }
     }
 
@@ -277,7 +231,7 @@ fun EngineSetupScreen(
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (connection.busy || !connection.engineReady) {
+                    if (connection.busy) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
                             strokeWidth = 2.dp,
@@ -296,7 +250,7 @@ fun EngineSetupScreen(
                             text = when {
                                 connection.engineReady -> "Engine ready"
                                 connection.busy -> "Starting the engine"
-                                else -> "Engine starting"
+                                else -> "Engine not running"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
@@ -304,12 +258,14 @@ fun EngineSetupScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = if (connection.engineReady) {
-                                val exit = connection.exitIp?.let { "exit $it" } ?: "exit proven"
-                                val mode = connection.laneMode.ifBlank { "lane" }
-                                "Lane 127.0.0.1:${TermuxScripts.LANE_PORT} · $mode · $exit"
-                            } else {
-                                "Starting the engine ${elapsed}s"
+                            text = when {
+                                connection.engineReady -> {
+                                    val exit = connection.exitIp?.let { "exit $it" } ?: "exit proven"
+                                    val mode = connection.laneMode.ifBlank { "lane" }
+                                    "Lane 127.0.0.1:${TermuxScripts.LANE_PORT} · $mode · $exit"
+                                }
+                                connection.busy -> "Starting the engine ${elapsed}s"
+                                else -> "Optional. Chat works directly without it."
                             },
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
@@ -331,14 +287,14 @@ fun EngineSetupScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "PAIR LANE & SHIZUKU",
+                        text = "OPTIONAL ENGINE SETUP",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Two pairings, once, before chat. LeakCode runs its lane in a small same-signature companion app (with embedded Termux as fallback) and asks Shizuku to keep both alive, so Free models, rotation and auto-resume work from the first message.",
+                        text = "Chat works right away through your selected provider. Pairing the lane enables exit rotation; Shizuku Protect is optional and only helps keep the app alive in the background. Skip now and finish later in Settings > Connection & recovery.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -417,11 +373,11 @@ fun EngineSetupScreen(
 
                     val shizukuDetail = when {
                         connection.shizukuState == ShizukuShell.State.NO_SHIZUKU.name ->
-                            "Shizuku is not installed. Install it once, start its server, then come back. LeakCode never bundles Shizuku."
+                            "Optional. Shizuku is not installed. Install it only if you want Protect's background keep-alive; chat does not need it."
                         connection.shizukuState == ShizukuShell.State.SERVER_DOWN.name ->
-                            "Shizuku is installed but its server is not running. Open Shizuku and start it, then come back."
+                            "Optional. Shizuku is installed but its server is not running. Start it only if you want Protect."
                         connection.shizukuState == ShizukuShell.State.NO_PERMISSION.name ->
-                            "Shizuku is running. Allow LeakCode once."
+                            "Optional. Shizuku is running. Allow LeakCode once only if you want Protect."
                         shizukuReady && connection.protectApplied ->
                             if (connection.protectSummary.isNotBlank()) {
                                 "Protect applied: ${connection.protectSummary}"
@@ -429,7 +385,7 @@ fun EngineSetupScreen(
                                 "Protect applied. LeakCode and the lane stay alive in the background."
                             }
                         shizukuReady ->
-                            "Shizuku is ready. Protect whitelists LeakCode and the lane engine and turns off Transsion power killers (RMS only with Shield)."
+                            "Optional. Shizuku is ready. Apply Protect to whitelist LeakCode and the lane engine and turn off Transsion power killers (RMS only with Shield)."
                         else -> connection.shizuku.ifBlank { "Checking Shizuku…" }
                     }
                     val shizukuAction: Pair<String, () -> Unit>? = when {
@@ -441,7 +397,7 @@ fun EngineSetupScreen(
                     }
                     SetupStep(
                         number = 4,
-                        title = "Pair Shizuku and Protect",
+                        title = "Shizuku Protect (optional)",
                         detail = shizukuDetail,
                         done = shizukuReady && connection.protectApplied,
                         actionLabel = shizukuAction?.first,
@@ -452,11 +408,11 @@ fun EngineSetupScreen(
                     if (needsVpn) {
                         SetupStep(
                             number = 5,
-                            title = "Allow WARP VPN",
+                            title = "Allow WARP VPN (for rotation)",
                             detail = if (connection.vpnConsent) {
                                 "VPN consent granted. Fresh Cloudflare WARP tunnels cover the lane UID only and are proved through the lane before use."
                             } else {
-                                "Android asks once. LeakCode builds fresh Cloudflare WARP identities for the lane UID only; old registrations are deleted after the new exit is proved."
+                                "Required only to start WARP exit rotation. Android asks once; LeakCode builds fresh Cloudflare WARP identities for the lane UID only."
                             },
                             done = connection.vpnConsent,
                             actionLabel = if (connection.vpnConsent) null else "Allow WARP VPN",
@@ -559,7 +515,7 @@ fun EngineSetupScreen(
 
             Button(
                 onClick = onOpenChat,
-                enabled = connection.engineReady,
+                enabled = true,
                 shape = MaterialTheme.shapes.medium,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -574,7 +530,7 @@ fun EngineSetupScreen(
                     text = if (connection.engineReady) {
                         "Continue to chat"
                     } else {
-                        "Pair the lane and Shizuku to continue"
+                        "Continue to chat without engine"
                     },
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -582,7 +538,7 @@ fun EngineSetupScreen(
 
             if (!connection.engineReady) {
                 Text(
-                    text = "Chat unlocks after the lane, WARP VPN and Shizuku Protect are all paired. That is what keeps Free models, rotation and auto-resume working.",
+                    text = "Skipping is safe. Chat uses your selected provider directly and you can pair the optional engine any time from Settings.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

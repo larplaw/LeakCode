@@ -22,8 +22,8 @@ android {
         applicationId = "dev.leakcode"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.0.0"
+        versionCode = 4
+        versionName = "2.0.1"
     }
 
     signingConfigs {
