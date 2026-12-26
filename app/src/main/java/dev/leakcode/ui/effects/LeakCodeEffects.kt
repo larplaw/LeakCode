@@ -37,6 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.leakcode.ui.theme.BrandBerry
+import dev.leakcode.ui.theme.BrandGold
+import dev.leakcode.ui.theme.BrandPine
+import dev.leakcode.ui.theme.BrandSnow
+import dev.leakcode.ui.theme.LeakColors
 import dev.leakcode.ui.theme.LeakRadius
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -45,10 +50,10 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 object Holiday {
-    val Gold = Color(0xFFE5B95C)
-    val Pine = Color(0xFF2F6B4F)
-    val Berry = Color(0xFFC8434B)
-    val Snow = Color(0xFFEEF3F8)
+    val Gold = BrandGold
+    val Pine = BrandPine
+    val Berry = BrandBerry
+    val Snow = BrandSnow
 }
 
 /** True when the system has not asked for reduced motion (animator scale > 0). */
@@ -105,6 +110,7 @@ fun ProvideEffectClock(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val animationsOn = remember(context) { motionAllowed(context) }
+    val reduceMotion = dev.leakcode.ui.theme.LocalReduceMotion.current
     var resumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
@@ -116,7 +122,7 @@ fun ProvideEffectClock(content: @Composable () -> Unit) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val clock = remember { EffectClock() }
-    val running = animationsOn && resumed && clock.subscribers > 0
+    val running = animationsOn && !reduceMotion && resumed && clock.subscribers > 0
     LaunchedEffect(running, clock) {
         if (!running) {
             clock.reset()
@@ -202,7 +208,7 @@ fun StringLights(
                     quadraticBezierTo((i + 0.5f) * step, 9.dp.toPx(), (i + 1) * step, 1.dp.toPx())
                 }
             }
-            val wireColor = Color(0xFF3A3A40)
+            val wireColor = LeakColors.Border
             val wireStyle = Stroke(1.dp.toPx())
             val bulbY = 8.dp.toPx()
             val glowR = 6.dp.toPx()
@@ -411,7 +417,7 @@ fun ShimmerBlock(
                 val highlight = Brush.horizontalGradient(
                     colors = listOf(
                         Color.Transparent,
-                        Color.White.copy(alpha = 0.16f),
+                        LeakColors.Text.copy(alpha = 0.16f),
                         Color.Transparent,
                     ),
                     startX = 0f,

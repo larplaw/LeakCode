@@ -92,6 +92,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    // Glass blur panels (Apache-2.0); falls back to a solid surface on older APIs.
+    implementation("dev.chrisbanes.haze:haze:1.5.4")
 
     // Embedded WARP/WireGuard tunnel and Shizuku privileged shell bridge.
     implementation("com.wireguard.android:tunnel:1.0.20230706")

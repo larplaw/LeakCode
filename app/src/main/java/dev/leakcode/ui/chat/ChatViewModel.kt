@@ -92,6 +92,10 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         val id: Long,
         val kind: Kind,
         val text: String,
+        /** Model that produced a reply; null until tracked or after reload. */
+        val model: String? = null,
+        /** Wall-clock duration of the reply; null when untracked. */
+        val durationMs: Long? = null,
     )
 
     data class SessionSummary(
@@ -99,6 +103,21 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         val title: String,
         val updatedAt: Long,
         val active: Boolean,
+        val hasError: Boolean = false,
+    )
+
+    /** UI-only preferences added with the redesign; persisted locally. */
+    data class UiPrefs(
+        val layout: String = LAYOUT_TABS,
+        val tabPosition: String = TAB_POSITION_TOP,
+        val showThinking: Boolean = true,
+        val showModelFooter: Boolean = true,
+        val haptics: Boolean = true,
+        val wrapCode: Boolean = true,
+        val reduceMotion: Boolean = false,
+        val glassEffect: Boolean = true,
+        val enterToSend: Boolean = true,
+        val fontSize: Int = 14,
     )
 
     data class SearchHit(
@@ -254,6 +273,30 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _display = MutableStateFlow(loadDisplay())
     val display: StateFlow<DisplaySettings> = _display.asStateFlow()
 
+    /** Redesign preferences: layout, tabs, code wrapping, glass, font size. */
+    private val _uiPrefs = MutableStateFlow(loadUiPrefs())
+    val uiPrefs: StateFlow<UiPrefs> = _uiPrefs.asStateFlow()
+
+    /** Open session tabs, in strip order. Closing a tab never deletes a session. */
+    private val _openTabs = MutableStateFlow<List<String>>(emptyList())
+    val openTabs: StateFlow<List<String>> = _openTabs.asStateFlow()
+
+    /** Session ids pinned to the top of the sessions drawer. */
+    private val _pinnedSessions = MutableStateFlow(loadIdList(KEY_PINNED_SESSIONS))
+    val pinnedSessions: StateFlow<List<String>> = _pinnedSessions.asStateFlow()
+
+    /** Per-session composer drafts. */
+    private val _drafts = MutableStateFlow<Map<String, String>>(emptyMap())
+    val drafts: StateFlow<Map<String, String>> = _drafts.asStateFlow()
+
+    /** Last five chosen model ids for the model sheet. */
+    private val _recentModels = MutableStateFlow(loadIdList(KEY_RECENT_MODELS))
+    val recentModels: StateFlow<List<String>> = _recentModels.asStateFlow()
+
+    /** Model ids the user turned off in Settings > Models. */
+    private val _disabledModels = MutableStateFlow(loadIdList(KEY_DISABLED_MODELS))
+    val disabledModels: StateFlow<List<String>> = _disabledModels.asStateFlow()
+
     /** Local Access / recovery guard counters (no account or payment data). */
     private val _guard = MutableStateFlow(GuardStatus())
     val guard: StateFlow<GuardStatus> = _guard.asStateFlow()
@@ -309,6 +352,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     private val historyCompactor = HistoryCompactor()
     private var activeJob: Job? = null
     private var activeAssistantId: Long? = null
+    private var activeModel: String? = null
     private var lastPrompt: String? = null
     private val storedSessions = mutableListOf<StoredSession>()
 
@@ -614,6 +658,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         val next = ProviderProfiles.selectModel(_providers.value, base, clean)
         updateProviders(next)
         val model = next.first().modelId
+        recordRecentModel(model)
         _status.value = if (FreeModels.isFreeBase(next.first().baseUrl)) {
             "Free model: ${FreeModels.label(model)}"
         } else {
@@ -668,6 +713,194 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         val clean = normalizeScale(scale)
         prefs.edit().putFloat(KEY_UI_SCALE, clean).apply()
         _display.value = _display.value.copy(uiScale = clean)
+    }
+
+    private fun loadUiPrefs(): UiPrefs = UiPrefs(
+        layout = prefs.getString(KEY_UI_LAYOUT, LAYOUT_TABS)
+            ?.takeIf { it == LAYOUT_TABS || it == LAYOUT_SIDEBAR } ?: LAYOUT_TABS,
+        tabPosition = prefs.getString(KEY_TAB_POSITION, TAB_POSITION_TOP)
+            ?.takeIf { it == TAB_POSITION_TOP || it == TAB_POSITION_BOTTOM } ?: TAB_POSITION_TOP,
+        showThinking = prefs.getBoolean(KEY_SHOW_THINKING, true),
+        showModelFooter = prefs.getBoolean(KEY_SHOW_MODEL_FOOTER, true),
+        haptics = prefs.getBoolean(KEY_HAPTICS, true),
+        wrapCode = prefs.getBoolean(KEY_WRAP_CODE, true),
+        reduceMotion = prefs.getBoolean(KEY_REDUCE_MOTION, false),
+        glassEffect = prefs.getBoolean(KEY_GLASS_EFFECT, !lowRamDevice),
+        enterToSend = prefs.getBoolean(KEY_ENTER_TO_SEND, true),
+        fontSize = prefs.getInt(KEY_FONT_SIZE, 14).coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE),
+    )
+
+    /** Persists UI-only preferences; no provider, network or chat behaviour changes. */
+    fun setUiPrefs(next: UiPrefs) {
+        val clean = next.copy(
+            layout = if (next.layout == LAYOUT_SIDEBAR) LAYOUT_SIDEBAR else LAYOUT_TABS,
+            tabPosition = if (next.tabPosition == TAB_POSITION_BOTTOM) TAB_POSITION_BOTTOM else TAB_POSITION_TOP,
+            fontSize = next.fontSize.coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE),
+        )
+        _uiPrefs.value = clean
+        prefs.edit()
+            .putString(KEY_UI_LAYOUT, clean.layout)
+            .putString(KEY_TAB_POSITION, clean.tabPosition)
+            .putBoolean(KEY_SHOW_THINKING, clean.showThinking)
+            .putBoolean(KEY_SHOW_MODEL_FOOTER, clean.showModelFooter)
+            .putBoolean(KEY_HAPTICS, clean.haptics)
+            .putBoolean(KEY_WRAP_CODE, clean.wrapCode)
+            .putBoolean(KEY_REDUCE_MOTION, clean.reduceMotion)
+            .putBoolean(KEY_GLASS_EFFECT, clean.glassEffect)
+            .putBoolean(KEY_ENTER_TO_SEND, clean.enterToSend)
+            .putInt(KEY_FONT_SIZE, clean.fontSize)
+            .apply()
+    }
+
+    private fun loadIdList(key: String): List<String> =
+        (prefs.getString(key, "") ?: "")
+            .split('\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+    private fun saveIdList(key: String, values: List<String>) {
+        prefs.edit().putString(key, values.joinToString("\n")).apply()
+    }
+
+    private fun draftKey(id: String): String = "draft_$id"
+
+    private fun saveOpenTabs() {
+        saveIdList(KEY_OPEN_TABS, _openTabs.value)
+    }
+
+    /** Adds a session to the tab strip if it is not open yet. */
+    private fun ensureTab(id: String) {
+        val tabs = _openTabs.value
+        if (id !in tabs) {
+            _openTabs.value = tabs + id
+            saveOpenTabs()
+        }
+    }
+
+    private fun loadDrafts(validIds: Set<String>) {
+        val loaded = LinkedHashMap<String, String>()
+        for (id in validIds) {
+            val text = prefs.getString(draftKey(id), "") ?: ""
+            if (text.isNotEmpty()) loaded[id] = text
+        }
+        _drafts.value = loaded
+    }
+
+    /** Saves the composer draft for one session (persisted per session id). */
+    fun setDraft(session: String, text: String) {
+        if (session.isBlank()) return
+        val current = _drafts.value
+        if (current[session].orEmpty() == text) return
+        if (text.isEmpty()) {
+            _drafts.value = current - session
+            prefs.edit().remove(draftKey(session)).apply()
+        } else {
+            _drafts.value = current + (session to text)
+            prefs.edit().putString(draftKey(session), text).apply()
+        }
+    }
+
+    /** Remembers the last five picked models for the model sheet. */
+    fun recordRecentModel(modelId: String) {
+        val clean = modelId.trim()
+        if (clean.isEmpty()) return
+        val next = (listOf(clean) + _recentModels.value.filterNot { it.equals(clean, ignoreCase = true) }).take(5)
+        _recentModels.value = next
+        saveIdList(KEY_RECENT_MODELS, next)
+    }
+
+    /** Hides or restores a model in the model picker without deleting config. */
+    fun setModelEnabled(modelId: String, enabled: Boolean) {
+        val clean = modelId.trim()
+        if (clean.isEmpty()) return
+        val without = _disabledModels.value.filterNot { it.equals(clean, ignoreCase = true) }
+        val next = if (enabled) without else without + clean
+        _disabledModels.value = next
+        saveIdList(KEY_DISABLED_MODELS, next)
+    }
+
+    /** Pins or unpins a session at the top of the sessions drawer. */
+    fun togglePinnedSession(id: String) {
+        if (storedSessions.none { it.id == id }) return
+        val current = _pinnedSessions.value
+        val next = if (id in current) current - id else listOf(id) + current
+        _pinnedSessions.value = next
+        saveIdList(KEY_PINNED_SESSIONS, next)
+    }
+
+    /**
+     * Closes a tab only. The underlying session is kept; when the active tab
+     * closes, the nearest remaining tab is shown (if any). Never deletes data.
+     */
+    fun closeTab(id: String) {
+        val tabs = _openTabs.value
+        val index = tabs.indexOf(id)
+        if (index < 0) return
+        val remaining = tabs.toMutableList().apply { removeAt(index) }
+        _openTabs.value = remaining
+        saveOpenTabs()
+        if (id == sessionId) {
+            if (remaining.isEmpty()) {
+                newChat()
+            } else {
+                val neighbor = remaining.getOrNull(index.coerceAtMost(remaining.lastIndex)) ?: remaining.last()
+                selectSession(neighbor)
+            }
+        }
+    }
+
+    /** Re-opens a just-closed tab at its old position, if the session still exists. */
+    fun restoreTab(id: String, index: Int) {
+        if (storedSessions.none { it.id == id }) return
+        val tabs = _openTabs.value
+        if (id in tabs) return
+        val next = tabs.toMutableList()
+        next.add(index.coerceIn(0, next.size), id)
+        _openTabs.value = next
+        saveOpenTabs()
+    }
+
+    /** Closes every tab except [id]. Sessions stay saved. */
+    fun closeOtherTabs(id: String) {
+        if (storedSessions.none { it.id == id }) return
+        _openTabs.value = listOf(id)
+        saveOpenTabs()
+        if (sessionId != id) selectSession(id)
+    }
+
+    /** Renames a session in the drawer and tab strip (stored as a UI label). */
+    fun renameSession(id: String, rawTitle: String) {
+        if (storedSessions.none { it.id == id }) return
+        val title = rawTitle.trim().replace('\n', ' ').take(80)
+        if (title.isEmpty()) {
+            prefs.edit().remove(titleKey(id)).apply()
+        } else {
+            prefs.edit().putString(titleKey(id), title).apply()
+        }
+        publishSessions()
+    }
+
+    private fun titleKey(id: String): String = "session_title_$id"
+
+    /** Plain-text transcript of a session for the Share action. */
+    fun sessionTranscript(id: String): String {
+        val session = storedSessions.firstOrNull { it.id == id } ?: return ""
+        val entries: List<Pair<Kind, String>> = if (id == sessionId) {
+            _items.value.map { it.kind to it.text }
+        } else {
+            session.items.map { parseKind(it.kind) to it.text }
+        }
+        val parts = mutableListOf<String>()
+        for ((kind, text) in entries) {
+            if (text.isBlank() || kind == Kind.THINKING) continue
+            parts += when (kind) {
+                Kind.USER -> "You:\n$text"
+                Kind.ASSISTANT -> "LeakCode:\n$text"
+                else -> text
+            }
+        }
+        return parts.joinToString("\n\n")
     }
 
     /** Starts the foreground service that serves the loopback-only WebUI. */
@@ -1237,6 +1470,12 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         sessionId = archive.activeId?.takeIf { id -> storedSessions.any { it.id == id } }
             ?: storedSessions.maxByOrNull { it.updatedAt }?.id
             ?: storedSessions.first().id
+        val valid = storedSessions.map { it.id }.toSet()
+        val restoredTabs = loadIdList(KEY_OPEN_TABS).filter { it in valid }
+        _openTabs.value = if (sessionId in restoredTabs) restoredTabs else restoredTabs + sessionId
+        saveOpenTabs()
+        _pinnedSessions.value = _pinnedSessions.value.filter { it in valid }
+        loadDrafts(valid)
         loadActiveIntoUi()
         publishSessions()
     }
@@ -1263,7 +1502,12 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun publishSessions() {
         _sessions.value = storedSessions
             .sortedByDescending { it.updatedAt }
-            .map { SessionSummary(it.id, it.title, it.updatedAt, it.id == sessionId) }
+            .map { session ->
+                val title = prefs.getString(titleKey(session.id), null)
+                    ?.takeIf { it.isNotBlank() } ?: session.title
+                val hasError = session.items.any { parseKind(it.kind) == Kind.ERROR }
+                SessionSummary(session.id, title, session.updatedAt, session.id == sessionId, hasError)
+            }
     }
 
     private fun saveArchive() {
@@ -1462,6 +1706,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         if (text.isEmpty() || _busy.value) return
         if (resetRecovery) resetRecoveryState()
         if (resetRecovery || lastPrompt == null) lastPrompt = text
+        setDraft(sessionId, "")
         append(Kind.USER, text)
         persistCurrent()
         startTurn()
@@ -1570,6 +1815,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
 
         val history = buildHistory()
         activeAssistantId = assistantId
+        activeModel = form.modelId
         try {
             activeJob = runnerFor(form).send(sessionId, history) { event -> onEvent(event, assistantId) }
         } catch (t: Throwable) {
@@ -1605,6 +1851,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         )
         storedSessions += session
         sessionId = session.id
+        ensureTab(session.id)
         trimStoredSessions()
         loadActiveIntoUi()
         publishSessions()
@@ -1619,6 +1866,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         if (storedSessions.none { it.id == id }) return
         if (interruptActiveTurn()) persistCurrent()
         sessionId = id
+        ensureTab(id)
         loadActiveIntoUi()
         publishSessions()
         saveArchive()
@@ -1629,7 +1877,8 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Deletes a saved conversation; deleting the last one opens a fresh chat. */
     fun deleteSession(id: String) {
         if (storedSessions.none { it.id == id }) return
-        if (id == sessionId) {
+        val wasActive = id == sessionId
+        if (wasActive) {
             interruptActiveTurn()
             storedSessions.removeAll { it.id == id }
             if (storedSessions.isEmpty()) {
@@ -1649,6 +1898,15 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         } else {
             storedSessions.removeAll { it.id == id }
         }
+        _openTabs.value = _openTabs.value.filterNot { it == id }
+        if (wasActive) ensureTab(sessionId)
+        saveOpenTabs()
+        if (id in _pinnedSessions.value) {
+            _pinnedSessions.value = _pinnedSessions.value - id
+            saveIdList(KEY_PINNED_SESSIONS, _pinnedSessions.value)
+        }
+        _drafts.value = _drafts.value - id
+        prefs.edit().remove(draftKey(id)).remove(titleKey(id)).apply()
         publishSessions()
         saveArchive()
     }
@@ -1789,7 +2047,8 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 flushStreamNow()
                 clearHoldNotice()
                 dropEmptyReply(assistantId)
-                dropThinking()
+                collapseThinking()
+                stampReply(assistantId)
                 _busy.value = false
                 activeJob = null
                 activeAssistantId = null
@@ -1939,10 +2198,39 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Reasoning is live scratch; don't leave raw thinking rows in the transcript. */
+    /** Reasoning is live scratch; don't leave raw thinking rows on failed turns. */
     private fun dropThinking() {
         thinkingId = null
         _items.value = _items.value.filterNot { it.kind == Kind.THINKING }
+    }
+
+    /** Keeps the finished turn's reasoning as a collapsed row, with duration if tracked. */
+    private fun collapseThinking() {
+        val id = thinkingId ?: return
+        thinkingId = null
+        val elapsed = elapsedTurnMs()
+        _items.value = _items.value.filterNot { it.kind == Kind.THINKING && it.text.isBlank() }.map { item ->
+            if (item.id == id) item.copy(durationMs = elapsed) else item
+        }
+    }
+
+    /** Stamps the reply with its model and wall-clock duration when tracked. */
+    private fun stampReply(assistantId: Long) {
+        val model = activeModel ?: return
+        val elapsed = elapsedTurnMs()
+        _items.value = _items.value.map { item ->
+            if (item.id == assistantId && item.kind == Kind.ASSISTANT && item.text.isNotBlank()) {
+                item.copy(model = model, durationMs = elapsed)
+            } else {
+                item
+            }
+        }
+    }
+
+    private fun elapsedTurnMs(): Long? {
+        if (sendStartedAt <= 0L) return null
+        val elapsed = System.currentTimeMillis() - sendStartedAt
+        return elapsed.takeIf { it > 0L }
     }
 
     override fun onCleared() {
@@ -1991,6 +2279,27 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         private const val KEY_UI_SCALE = "display_ui_scale"
         private const val KEY_WEBUI_TOKEN = "webui_token"
         private const val KEY_WEBUI_PORT = "webui_port"
+        private const val KEY_UI_LAYOUT = "ui_layout"
+        private const val KEY_TAB_POSITION = "ui_tab_position"
+        private const val KEY_SHOW_THINKING = "ui_show_thinking"
+        private const val KEY_SHOW_MODEL_FOOTER = "ui_show_model_footer"
+        private const val KEY_HAPTICS = "ui_haptics"
+        private const val KEY_WRAP_CODE = "ui_wrap_code"
+        private const val KEY_REDUCE_MOTION = "ui_reduce_motion"
+        private const val KEY_GLASS_EFFECT = "ui_glass_effect"
+        private const val KEY_ENTER_TO_SEND = "ui_enter_to_send"
+        private const val KEY_FONT_SIZE = "ui_font_size"
+        private const val KEY_OPEN_TABS = "tabs_open"
+        private const val KEY_PINNED_SESSIONS = "sessions_pinned"
+        private const val KEY_RECENT_MODELS = "models_recent"
+        private const val KEY_DISABLED_MODELS = "models_disabled"
+        const val LAYOUT_TABS = "tabs"
+        const val LAYOUT_SIDEBAR = "sidebar"
+        const val TAB_POSITION_TOP = "top"
+        const val TAB_POSITION_BOTTOM = "bottom"
+        const val MIN_FONT_SIZE = 12
+        const val MAX_FONT_SIZE = 16
+        const val DEFAULT_FONT_SIZE = 14
         private const val MAX_RECENT_SEARCHES = 8
         private const val STREAM_FLUSH_MS = 50L
         /** ZappCode's FREE_WALL_HOPS_MAX: two fresh-exit hops per wall, then pause. */

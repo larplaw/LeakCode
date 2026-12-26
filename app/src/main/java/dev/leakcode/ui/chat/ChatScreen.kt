@@ -1,3 +1,8 @@
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+)
+
 package dev.leakcode.ui.chat
 
 import android.Manifest
@@ -16,75 +21,52 @@ import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberDrawerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -96,21 +78,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -118,20 +102,22 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import dev.leakcode.R
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import dev.chrisbanes.haze.HazeState
 import dev.leakcode.core.compact.TokenEstimator
 import dev.leakcode.core.egress.TermuxScripts
 import dev.leakcode.core.provider.ChatMessage
-import dev.leakcode.core.qr.QrSharing
 import dev.leakcode.core.provider.FreeModels
 import dev.leakcode.core.provider.ModelInfo
 import dev.leakcode.core.provider.OpenAiCompatAdapter
+import dev.leakcode.core.provider.ProviderProfile
 import dev.leakcode.core.provider.Role
+import dev.leakcode.core.qr.QrSharing
 import dev.leakcode.ui.EngineSetupScreen
 import dev.leakcode.ui.EngineSplashScreen
 import dev.leakcode.ui.WelcomeScreen
 import dev.leakcode.ui.appVersionName
-import dev.leakcode.ui.effects.Holiday
 import dev.leakcode.ui.effects.SendSparkle
 import dev.leakcode.ui.effects.ShimmerBlock
 import dev.leakcode.ui.effects.Snowdrift
@@ -141,27 +127,63 @@ import dev.leakcode.ui.effects.StringLights
 import dev.leakcode.ui.effects.ThinkingLights
 import dev.leakcode.ui.search.SearchScreen
 import dev.leakcode.ui.settings.SettingsScreen
-import dev.leakcode.ui.theme.GlassTextField
+import dev.leakcode.ui.theme.LeakButton
+import dev.leakcode.ui.theme.LeakButtonStyle
+import dev.leakcode.ui.theme.LeakColors
+import dev.leakcode.ui.theme.LeakDialog
+import dev.leakcode.ui.theme.LeakFontFamily
+import dev.leakcode.ui.theme.LeakIcon
+import dev.leakcode.ui.theme.LeakIconButton
 import dev.leakcode.ui.theme.LeakIcons
 import dev.leakcode.ui.theme.LeakRadius
+import dev.leakcode.ui.theme.LeakRadiusRow
+import dev.leakcode.ui.theme.LeakRadiusTab
+import dev.leakcode.ui.theme.LeakSpinner
 import dev.leakcode.ui.theme.LeakTapTarget
-import dev.leakcode.ui.theme.LocalPerformanceMode
+import dev.leakcode.ui.theme.LeakTextField
+import dev.leakcode.ui.theme.LeakWordmark
+import dev.leakcode.ui.theme.LocalLeakTextSizes
+import dev.leakcode.ui.theme.LocalReduceMotion
+import dev.leakcode.ui.theme.SectionLabel
 import dev.leakcode.ui.theme.glassBorder
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import dev.leakcode.ui.theme.glassPanel
+import dev.leakcode.ui.theme.leakBackdrop
+import dev.leakcode.ui.theme.leakHazeSource
+import dev.leakcode.ui.theme.rememberTapHaptic
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-private enum class AppTab(val label: String) {
-    CHAT("Chat"),
-    SETTINGS("Settings"),
-}
+private data class ClosedTab(val id: String, val title: String, val index: Int, val wasActive: Boolean)
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+private data class SlashCommand(val command: String, val description: String, val icon: Int)
+
+private val SLASH_COMMANDS = listOf(
+    SlashCommand("/new", "Start a new chat", LeakIcons.Plus),
+    SlashCommand("/sessions", "Open sessions", LeakIcons.PanelLeft),
+    SlashCommand("/models", "Switch model", LeakIcons.SlidersHorizontal),
+    SlashCommand("/providers", "Edit primary provider", LeakIcons.Server),
+    SlashCommand("/settings", "Open settings", LeakIcons.SlidersHorizontal),
+    SlashCommand("/share", "Share this chat", LeakIcons.Share2),
+    SlashCommand("/clear", "Clear this chat", LeakIcons.Trash2),
+)
+
+private val STARTER_PROMPTS = listOf(
+    "Explain what this project does and where to start",
+    "Write a focused unit test for a Kotlin function",
+    "Help me debug a failing build step",
+    "Summarize our conversation so far",
+)
+
+private data class ProviderGroup(
+    val name: String,
+    val baseUrl: String,
+    val models: List<ModelInfo>,
+)
+
 @Composable
 fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val welcomeSeen by vm.welcomeSeen.collectAsState()
@@ -181,26 +203,44 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val connection by vm.connection.collectAsState()
     val installEvent by vm.installEvent.collectAsState()
     val vpnConsentEvent by vm.vpnConsentEvent.collectAsState()
-    val display by vm.display.collectAsState()
     val guard by vm.guard.collectAsState()
     val webUi by vm.webUi.collectAsState()
     val updateState by vm.update.collectAsState()
     val qrMessage by vm.qrMessage.collectAsState()
+    val uiPrefs by vm.uiPrefs.collectAsState()
+    val openTabs by vm.openTabs.collectAsState()
+    val pinnedSessions by vm.pinnedSessions.collectAsState()
+    val drafts by vm.drafts.collectAsState()
+    val recentModels by vm.recentModels.collectAsState()
+    val disabledModels by vm.disabledModels.collectAsState()
 
-    var selectedTab by remember { mutableStateOf(AppTab.CHAT) }
-    var input by remember { mutableStateOf("") }
-    var showProvider by remember { mutableStateOf(false) }
-    var showSearch by remember { mutableStateOf(false) }
-    var sparkleTrigger by remember { mutableStateOf(0) }
-    var showModelSheet by remember { mutableStateOf(false) }
-    val imeVisible = WindowInsets.isImeVisible
-    val listState = rememberLazyListState()
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val clipboard = LocalClipboardManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val hazeState = remember { HazeState() }
     val version = remember(context) { appVersionName(context) }
     val online = rememberOnline()
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberTapHaptic()
+    val reduceMotion = LocalReduceMotion.current
+
+    var showSettings by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var showProvider by remember { mutableStateOf(false) }
+    var showModelSheet by remember { mutableStateOf(false) }
+    var drawerOpen by remember { mutableStateOf(false) }
+    var statusExpanded by remember { mutableStateOf(false) }
+    var actionItem by remember { mutableStateOf<ChatViewModel.Item?>(null) }
+    var menuSession by remember { mutableStateOf<ChatViewModel.SessionSummary?>(null) }
+    var renameTarget by remember { mutableStateOf<ChatViewModel.SessionSummary?>(null) }
+    var sparkleTrigger by remember { mutableStateOf(0) }
+    var closedTab by remember { mutableStateOf<ClosedTab?>(null) }
+
+    val activeSession = sessions.firstOrNull { it.active }
+    val activeId = activeSession?.id.orEmpty()
+    var input by remember(activeId) { mutableStateOf(drafts[activeId].orEmpty()) }
+
     val termuxPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted -> vm.termuxPermissionResult(granted) }
@@ -220,7 +260,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     ) { result ->
         vm.vpnConsentResult(result.resultCode == Activity.RESULT_OK)
     }
-    val lifecycleOwner = LocalLifecycleOwner.current
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) vm.refreshConnectionStatus()
@@ -239,29 +279,35 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
         runCatching { vpnConsentLauncher.launch(intent) }
             .onFailure { vm.vpnConsentLaunchFailed(it.message ?: it.javaClass.simpleName) }
     }
-    LaunchedEffect(selectedTab, enginePaired) {
-        if (!enginePaired || selectedTab != AppTab.SETTINGS) return@LaunchedEffect
+    LaunchedEffect(showSettings, enginePaired) {
+        if (!enginePaired || !showSettings) return@LaunchedEffect
         while (true) {
             delay(1500)
             vm.refreshConnectionStatus()
         }
     }
+    LaunchedEffect(closedTab) {
+        if (closedTab != null) {
+            delay(4500)
+            closedTab = null
+        }
+    }
 
-    val snow = settings.holiday && settings.snow && !settings.performanceMode
-    val lights = settings.holiday && settings.lights
-
+    BackHandler(enabled = drawerOpen) { drawerOpen = false }
+    BackHandler(enabled = showSettings) {
+        showSettings = false
+        showProvider = false
+    }
     BackHandler(enabled = showSearch) { showSearch = false }
 
     if (!welcomeSeen) {
         WelcomeGate(vm)
         return
     }
-
     if (!connection.checked) {
         EngineSplashScreen()
         return
     }
-
     if (!enginePaired) {
         EngineSetupGate(vm)
         return
@@ -275,249 +321,805 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
             onClearRecent = vm::clearRecentSearches,
             onOpenSession = { id ->
                 vm.selectSession(id)
-                selectedTab = AppTab.CHAT
+                showSearch = false
+                showSettings = false
             },
             onClose = { showSearch = false },
         )
         return
     }
 
-    CompositionLocalProvider(LocalPerformanceMode provides settings.performanceMode) {
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        gesturesEnabled = selectedTab == AppTab.CHAT,
-        drawerContent = {
-            AppDrawer(
-                version = version,
-                sessions = sessions,
-                onClose = { scope.launch { drawerState.close() } },
-                onNewChat = {
-                    vm.newChat()
-                    selectedTab = AppTab.CHAT
-                    scope.launch { drawerState.close() }
-                },
-                onClearChat = {
-                    vm.clearCurrent()
-                    selectedTab = AppTab.CHAT
-                    scope.launch { drawerState.close() }
-                },
-                onSelectSession = { id ->
-                    vm.selectSession(id)
-                    selectedTab = AppTab.CHAT
-                    scope.launch { drawerState.close() }
-                },
-                onDeleteSession = vm::deleteSession,
-                onOpenChat = { selectedTab = AppTab.CHAT },
-                onOpenSettings = { selectedTab = AppTab.SETTINGS },
-                onOpenSearch = { showSearch = true },
-            )
-        },
-    ) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            if (!imeVisible) {
-                BottomTabBar(
-                    selected = selectedTab,
-                    onSelect = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        selectedTab = it
+    if (showSettings) {
+        SettingsScreen(
+            settings = settings,
+            providers = providers,
+            onHoliday = vm::setHoliday,
+            onSnow = vm::setSnow,
+            onLights = vm::setLights,
+            onSounds = vm::setSounds,
+            onPerformance = vm::setPerformanceMode,
+            onOpenProvider = { showProvider = true },
+            onAddProvider = vm::addProvider,
+            onUpdateProvider = vm::updateProvider,
+            onRemoveProvider = vm::removeProvider,
+            onMoveProvider = vm::moveProvider,
+            unlimited = unlimited,
+            connection = connection,
+            onUnlimited = vm::setUnlimited,
+            onRefreshConnection = vm::refreshConnectionStatus,
+            onInstallTermux = vm::installTermux,
+            onEnableExternalApps = vm::enableTermuxExternalApps,
+            onRequestTermuxPermission = {
+                termuxPermissionLauncher.launch(TermuxScripts.RUN_COMMAND_PERMISSION)
+            },
+            onStartLane = vm::startLane,
+            onRequestVpnConsent = vm::requestVpnConsent,
+            onOpenVpnSettings = vm::openVpnSettings,
+            onShizukuPermission = vm::requestShizukuPermission,
+            onOpenShizuku = vm::openShizuku,
+            onProtect = vm::protectDevice,
+            onClearLockout = vm::clearLockout,
+            onRotateNow = vm::rotateNow,
+            display = vm.display.collectAsState().value,
+            onAmoled = vm::setAmoledBlack,
+            onUiScale = vm::setUiScale,
+            guard = guard,
+            webUi = webUi,
+            onStartWebUi = {
+                val needsNotification = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) != PackageManager.PERMISSION_GRANTED
+                if (needsNotification) {
+                    webUiNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    vm.startWebUi()
+                }
+            },
+            onStopWebUi = vm::stopWebUi,
+            updateState = updateState,
+            onCheckUpdates = vm::checkForUpdates,
+            qrMessage = qrMessage,
+            onShareQr = {
+                val shared = QrSharing.share(context, vm.setupQrPayload())
+                vm.setQrMessage(
+                    if (shared) {
+                        "Setup QR ready to share (names, endpoints and models only; no API keys)."
+                    } else {
+                        "Could not create the setup QR image."
                     },
                 )
-            }
-        },
-    ) { outerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(outerPadding),
-        ) {
-            when (selectedTab) {
-                AppTab.CHAT -> {
-                    ChatContent(
-                        messages = messages,
-                        status = status,
-                        busy = busy,
-                        form = form,
-                        latency = latency,
-                        rotationOn = rotationOn,
-                        hideStatus = imeVisible,
-                        online = online,
-                        soundOn = settings.holiday && settings.sounds,
-                        snow = snow,
-                        lights = lights,
-                        holiday = settings.holiday,
-                        performanceMode = settings.performanceMode,
-                        favorites = favoriteModels,
-                        input = input,
-                        onInputChange = { input = it },
-                        listState = listState,
-                        sparkleTrigger = sparkleTrigger,
-                        onOpenModelSheet = { showModelSheet = true },
-                        onAddFavorite = vm::addFavoriteModel,
-                        onRemoveFavorite = vm::removeFavoriteModel,
-                        onMenu = { scope.launch { drawerState.open() } },
-                        onSearch = { showSearch = true },
-                        onRotate = { vm.rotateNow() },
-                        onStop = { vm.stop() },
-                        onRetry = { vm.retry() },
-                        onStarter = { prompt ->
-                            if (!busy) {
-                                input = ""
-                                if (settings.holiday) sparkleTrigger++
-                                vm.send(prompt)
-                            }
-                        },
-                        onSend = {
-                            val text = input
-                            input = ""
-                            if (settings.holiday) sparkleTrigger++
-                            vm.send(text)
-                        },
-                    )
-                }
+            },
+            onScanQr = {
+                vm.setQrMessage("")
+                val options = ScanOptions()
+                    .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    .setPrompt("Scan LeakCode setup QR")
+                    .setBeepEnabled(false)
+                    .setOrientationLocked(true)
+                    .setBarcodeImageEnabled(false)
+                runCatching { scanLauncher.launch(options) }
+                    .onFailure { vm.setQrMessage("No camera scanner is available on this device.") }
+            },
+            onInstallCompanion = vm::installCompanion,
+            onBack = {
+                showSettings = false
+                showProvider = false
+            },
+            onOpenSearch = { showSearch = true },
+            hazeState = hazeState,
+            uiPrefs = uiPrefs,
+            onUiPrefs = vm::setUiPrefs,
+            favoriteModels = favoriteModels,
+            recentModels = recentModels,
+            disabledModels = disabledModels,
+            onModelEnabled = vm::setModelEnabled,
+        )
+        if (showProvider) {
+            ProviderDialog(
+                title = "Primary provider",
+                initialName = providers.firstOrNull()?.name ?: "Free",
+                initialBaseUrl = form.baseUrl,
+                initialModelId = form.modelId,
+                initialApiKey = form.apiKey,
+                showName = false,
+                rotationOn = rotationOn,
+                onRotationChange = { vm.setRotationEnabled(it) },
+                showCredits = true,
+                onDismiss = { showProvider = false },
+                onSave = { _, base, model, key ->
+                    vm.saveProvider(base, model, key)
+                    showProvider = false
+                },
+                hazeState = hazeState,
+            )
+        }
+        return
+    }
 
-                AppTab.SETTINGS -> Column(modifier = Modifier.fillMaxSize()) {
-                    TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background,
-                            titleContentColor = MaterialTheme.colorScheme.onBackground,
-                        ),
-                        title = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("L", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, fontSize = 24.sp)
-                                Spacer(Modifier.width(8.dp))
-                                Text("LeakCode", fontWeight = FontWeight.Black, fontSize = 20.sp)
-                            }
-                        },
-                        actions = {
-                            IconButton(
-                                onClick = { showSearch = true },
-                                modifier = Modifier.size(LeakTapTarget),
-                            ) {
-                                Icon(Icons.Default.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.primary)
-                            }
-                        },
-                    )
-                    if (lights) {
-                        StringLights(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            enabled = !settings.performanceMode,
-                        )
-                    }
-                    SettingsScreen(
-                        settings = settings,
-                        providers = providers,
-                        onHoliday = vm::setHoliday,
-                        onSnow = vm::setSnow,
-                        onLights = vm::setLights,
-                        onSounds = vm::setSounds,
-                        onPerformance = vm::setPerformanceMode,
-                        onOpenProvider = { showProvider = true },
-                        onAddProvider = vm::addProvider,
-                        onUpdateProvider = vm::updateProvider,
-                        onRemoveProvider = vm::removeProvider,
-                        onMoveProvider = vm::moveProvider,
-                        unlimited = unlimited,
-                        connection = connection,
-                        onUnlimited = vm::setUnlimited,
-                        onRefreshConnection = vm::refreshConnectionStatus,
-                        onInstallTermux = vm::installTermux,
-                        onEnableExternalApps = vm::enableTermuxExternalApps,
-                        onRequestTermuxPermission = {
-                            termuxPermissionLauncher.launch(TermuxScripts.RUN_COMMAND_PERMISSION)
-                        },
-                        onStartLane = vm::startLane,
-                        onRequestVpnConsent = vm::requestVpnConsent,
-                        onOpenVpnSettings = vm::openVpnSettings,
-                        onShizukuPermission = vm::requestShizukuPermission,
-                        onOpenShizuku = vm::openShizuku,
-                        onProtect = vm::protectDevice,
-                        onClearLockout = vm::clearLockout,
-                        onRotateNow = vm::rotateNow,
-                        display = display,
-                        onAmoled = vm::setAmoledBlack,
-                        onUiScale = vm::setUiScale,
-                        guard = guard,
-                        webUi = webUi,
-                        onStartWebUi = {
-                            val needsNotification = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.POST_NOTIFICATIONS,
-                                ) != PackageManager.PERMISSION_GRANTED
-                            if (needsNotification) {
-                                webUiNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                vm.startWebUi()
-                            }
-                        },
-                        onStopWebUi = vm::stopWebUi,
-                        updateState = updateState,
-                        onCheckUpdates = vm::checkForUpdates,
-                        qrMessage = qrMessage,
-                        onShareQr = {
-                            val shared = QrSharing.share(context, vm.setupQrPayload())
-                            vm.setQrMessage(
-                                if (shared) {
-                                    "Setup QR ready to share (names, endpoints and models only; no API keys)."
-                                } else {
-                                    "Could not create the setup QR image."
-                                },
-                            )
-                        },
-                        onScanQr = {
-                            vm.setQrMessage("")
-                            val options = ScanOptions()
-                                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                .setPrompt("Scan LeakCode setup QR")
-                                .setBeepEnabled(false)
-                                .setOrientationLocked(true)
-                                .setBarcodeImageEnabled(false)
-                            runCatching { scanLauncher.launch(options) }
-                                .onFailure { vm.setQrMessage("No camera scanner is available on this device.") }
-                        },
-                        onInstallCompanion = vm::installCompanion,
-                    )
-                }
+    // ----- Chat workspace -----
+    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 25) }.getOrNull() }
+    DisposableEffect(Unit) {
+        onDispose { runCatching { tone?.release() } }
+    }
+    val soundOn = settings.holiday && settings.sounds
+    fun chime(type: Int) {
+        if (!soundOn) return
+        if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        runCatching { tone?.startTone(type, 60) }
+    }
+    var wasBusy by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) {
+        if (wasBusy && !busy) chime(ToneGenerator.TONE_PROP_ACK)
+        wasBusy = busy
+    }
+
+    val snow = settings.holiday && settings.snow && !settings.performanceMode
+    val lights = settings.holiday && settings.lights
+    val holiday = settings.holiday
+    val performanceMode = settings.performanceMode
+    val listState = rememberLazyListState()
+    val imeVisible = WindowInsets.isImeVisible
+    val density = LocalDensity.current
+    val statusBars = WindowInsets.statusBars
+    val navigationBars = WindowInsets.navigationBars
+    val ime = WindowInsets.ime
+    val statusTop = with(density) { statusBars.getTop(this).toDp() }
+    val navBottom = with(density) { navigationBars.getBottom(this).toDp() }
+    val imeBottom = with(density) { ime.getBottom(this).toDp() }
+
+    val atBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            info.totalItemsCount == 0 || last >= info.totalItemsCount - 1
+        }
+    }
+    LaunchedEffect(messages.size, messages.lastOrNull()?.text, messages.lastOrNull()?.kind) {
+        if (messages.isNotEmpty() && (messages.last().kind == ChatViewModel.Kind.USER || atBottom)) {
+            if (reduceMotion) {
+                listState.scrollToItem(messages.lastIndex)
+            } else {
+                listState.animateScrollToItem(messages.lastIndex)
             }
         }
     }
-    }
-    }
 
-    if (showProvider) {
-        ProviderDialog(
-            title = "Primary provider",
-            initialName = providers.firstOrNull()?.name ?: "Free",
-            initialBaseUrl = form.baseUrl,
-            initialModelId = form.modelId,
-            initialApiKey = form.apiKey,
-            showName = false,
-            rotationOn = rotationOn,
-            onRotationChange = { vm.setRotationEnabled(it) },
-            showCredits = true,
-            onDismiss = { showProvider = false },
-            onSave = { _, base, model, key ->
-                vm.saveProvider(base, model, key)
-                showProvider = false
-            },
+    val estimator = remember { TokenEstimator() }
+    val usedTokens = remember(messages) {
+        estimator.estimate(
+            messages
+                .filter {
+                    it.text.isNotBlank() &&
+                        (it.kind == ChatViewModel.Kind.USER || it.kind == ChatViewModel.Kind.ASSISTANT)
+                }
+                .map {
+                    ChatMessage(
+                        role = if (it.kind == ChatViewModel.Kind.USER) Role.USER else Role.ASSISTANT,
+                        content = it.text,
+                    )
+                },
         )
     }
 
-    if (showModelSheet) {
-        ModelSheet(
-            initial = form,
-            favorites = favoriteModels,
-            onSelect = { baseUrl, modelId ->
-                vm.selectModel(baseUrl, modelId)
-                showModelSheet = false
-            },
-            onAddFavorite = vm::addFavoriteModel,
-            onRemoveFavorite = vm::removeFavoriteModel,
-            onDismiss = { showModelSheet = false },
-        )
+    val sessionsById = remember(sessions) { sessions.associateBy { it.id } }
+    val tabs = remember(openTabs, sessionsById) { openTabs.mapNotNull { sessionsById[it] } }
+    val pinnedSet = remember(pinnedSessions) { pinnedSessions.toSet() }
+    val isTabsLayout = uiPrefs.layout == ChatViewModel.LAYOUT_TABS
+    val stripAtTop = !isTabsLayout || uiPrefs.tabPosition == ChatViewModel.TAB_POSITION_TOP
+    val topPad = if (stripAtTop) statusTop + 48.dp + 12.dp else statusTop + 12.dp
+    val bottomPad = maxOf(imeBottom, navBottom) + 196.dp + (if (!stripAtTop) 48.dp else 0.dp)
+    val providerName = providers.firstOrNull()?.name ?: "Provider"
+    val statusLine = status ?: if (busy) "Working…" else null
+
+    fun shareSession(id: String) {
+        val text = vm.sessionTranscript(id)
+        if (text.isBlank()) return
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        runCatching { context.startActivity(Intent.createChooser(send, "Share chat")) }
+    }
+
+    fun closeTabWithUndo(id: String) {
+        val index = openTabs.indexOf(id)
+        if (index < 0) return
+        val wasActive = id == activeId
+        val title = sessionsById[id]?.title ?: "Chat"
+        vm.closeTab(id)
+        closedTab = ClosedTab(id, title, index, wasActive)
+    }
+
+    fun submitInput() {
+        val text = input
+        if (text.isBlank() || busy) return
+        input = ""
+        vm.setDraft(activeId, "")
+        if (holiday) sparkleTrigger++
+        chime(ToneGenerator.TONE_PROP_BEEP)
+        vm.send(text)
+    }
+
+    fun sendStarter(prompt: String) {
+        if (busy) return
+        input = ""
+        vm.setDraft(activeId, "")
+        if (holiday) sparkleTrigger++
+        chime(ToneGenerator.TONE_PROP_BEEP)
+        vm.send(prompt)
+    }
+
+    fun runCommand(command: String) {
+        input = ""
+        vm.setDraft(activeId, "")
+        when (command) {
+            "/new" -> vm.newChat()
+            "/sessions" -> drawerOpen = true
+            "/models" -> showModelSheet = true
+            "/providers" -> showProvider = true
+            "/settings" -> showSettings = true
+            "/share" -> shareSession(activeId)
+            "/clear" -> vm.clearCurrent()
+        }
+    }
+
+    val slashActive = input.startsWith("/") && input.length <= 10 && input.none { it.isWhitespace() }
+    val slashMatches = if (slashActive) {
+        SLASH_COMMANDS.filter { it.command.startsWith(input, ignoreCase = true) }
+    } else {
+        emptyList()
+    }
+
+    Box(modifier = Modifier.fillMaxSize().leakBackdrop()) {
+        Box(modifier = Modifier.fillMaxSize().leakHazeSource(hazeState)) {
+            if (messages.isEmpty() && snow) {
+                Snowfall(modifier = Modifier.matchParentSize(), enabled = true)
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topPad, bottom = bottomPad),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (messages.isEmpty()) {
+                    item(key = "empty") {
+                        EmptyChat(
+                            form = form,
+                            busy = busy,
+                            onStarter = { prompt -> sendStarter(prompt) },
+                        )
+                    }
+                }
+                items(messages, key = { it.id }) { item ->
+                    when (item.kind) {
+                        ChatViewModel.Kind.USER -> UserBubble(
+                            item = item,
+                            onLongPress = { actionItem = item },
+                        )
+
+                        ChatViewModel.Kind.ASSISTANT -> if (busy && item.text.isBlank()) {
+                            ShimmerBlock(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.7f)
+                                    .padding(vertical = 8.dp),
+                                enabled = holiday && !performanceMode,
+                            )
+                        } else {
+                            AssistantReply(
+                                item = item,
+                                wrapCode = uiPrefs.wrapCode,
+                                showFooter = uiPrefs.showModelFooter,
+                                onLongPress = { actionItem = item },
+                            )
+                        }
+
+                        ChatViewModel.Kind.THINKING -> if (uiPrefs.showThinking) {
+                            ThinkingRow(
+                                item = item,
+                                live = busy && item.durationMs == null,
+                                showLights = lights && !performanceMode,
+                            )
+                        }
+
+                        ChatViewModel.Kind.ERROR -> ErrorRow(
+                            item = item,
+                            busy = busy,
+                            onRetry = { vm.retry() },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (stripAtTop) {
+            Column(modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
+                TabStrip(
+                    hazeState = hazeState,
+                    isTop = true,
+                    sidebarLayout = !isTabsLayout,
+                    tabs = tabs,
+                    activeId = activeId,
+                    busy = busy,
+                    onOpenDrawer = { drawerOpen = true },
+                    onNewChat = { vm.newChat() },
+                    onSelectTab = { vm.selectSession(it) },
+                    onCloseTab = { closeTabWithUndo(it) },
+                    onLongPressTab = { menuSession = it },
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (slashMatches.isNotEmpty()) {
+                    SlashPanel(
+                        hazeState = hazeState,
+                        commands = slashMatches,
+                        onCommand = { runCommand(it) },
+                    )
+                }
+                closedTab?.let { closed ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassPanel(
+                                hazeState = hazeState,
+                                shape = RoundedCornerShape(LeakRadiusRow),
+                                cornerRadius = LeakRadiusRow,
+                            )
+                            .padding(start = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Tab closed",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LeakColors.Text,
+                            modifier = Modifier.weight(1f),
+                        )
+                        LeakButton(
+                            text = "Undo",
+                            onClick = {
+                                vm.restoreTab(closed.id, closed.index)
+                                if (closed.wasActive) vm.selectSession(closed.id)
+                                closedTab = null
+                            },
+                            style = LeakButtonStyle.Ghost,
+                            compact = true,
+                        )
+                    }
+                }
+                if (messages.isNotEmpty() && !atBottom) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        JumpToLatest(
+                            hazeState = hazeState,
+                            onClick = {
+                                scope.launch {
+                                    if (reduceMotion) {
+                                        listState.scrollToItem(messages.lastIndex)
+                                    } else {
+                                        listState.animateScrollToItem(messages.lastIndex)
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+                if (!online) {
+                    OfflineBanner()
+                }
+
+                val sizes = LocalLeakTextSizes.current
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .glassPanel(
+                            hazeState = hazeState,
+                            shape = RoundedCornerShape(LeakRadius),
+                            cornerRadius = LeakRadius,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .background(LeakColors.Red),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    ) {
+                        if (!imeVisible && statusLine != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = LeakTapTarget)
+                                    .clickable { statusExpanded = !statusExpanded }
+                                    .padding(horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (lights) {
+                                    StatusLight(
+                                        latencyMs = latency,
+                                        online = online,
+                                        enabled = !performanceMode,
+                                    )
+                                }
+                                Text(
+                                    text = statusLine,
+                                    color = LeakColors.Muted,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = if (statusExpanded) 3 else 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                latency?.let { ms ->
+                                    Text(
+                                        text = "$ms ms",
+                                        color = LeakColors.Muted,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                                LeakIcon(
+                                    icon = if (statusExpanded) LeakIcons.ChevronUp else LeakIcons.ChevronDown,
+                                    contentDescription = if (statusExpanded) "Hide details" else "Show details",
+                                    tint = LeakColors.Muted,
+                                    size = 16.dp,
+                                )
+                            }
+                            if (statusExpanded) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 2.dp, vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "Model: ${form.modelId} · ${form.contextWindow} tokens" +
+                                            if (form.isFree) " · Free (no key)" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LeakColors.Muted,
+                                    )
+                                    Text(
+                                        text = "Endpoint: ${form.baseUrl}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LeakColors.Muted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "Exit rotation: ${if (rotationOn) "On" else "Off"} · " +
+                                            "Latency: ${latency?.let { "$it ms" } ?: "not measured yet"} · " +
+                                            "context ≈ $usedTokens tokens",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LeakColors.Muted,
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(LeakColors.Border.copy(alpha = 0.6f)),
+                            )
+                        }
+
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            if (input.isEmpty()) {
+                                Text(
+                                    text = "Ask anything, or type /",
+                                    color = LeakColors.Muted,
+                                    fontFamily = LeakFontFamily,
+                                    fontSize = sizes.body,
+                                    lineHeight = (sizes.body.value * 1.45f).sp,
+                                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 10.dp),
+                                )
+                            }
+                            BasicTextField(
+                                value = input,
+                                onValueChange = { next ->
+                                    input = next
+                                    vm.setDraft(activeId, next)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp)
+                                    .onPreviewKeyEvent { event ->
+                                        val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                                        if (uiPrefs.enterToSend && enter && !event.isShiftPressed) {
+                                            if (event.type == KeyEventType.KeyDown) submitInput()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    },
+                                textStyle = TextStyle(
+                                    color = LeakColors.Text,
+                                    fontFamily = LeakFontFamily,
+                                    fontSize = sizes.body,
+                                    lineHeight = (sizes.body.value * 1.45f).sp,
+                                ),
+                                cursorBrush = SolidColor(LeakColors.Red),
+                                minLines = 1,
+                                maxLines = 6,
+                                keyboardOptions = KeyboardOptions(
+                                    imeAction = if (uiPrefs.enterToSend) ImeAction.Send else ImeAction.Default,
+                                ),
+                                keyboardActions = KeyboardActions(onSend = { submitInput() }),
+                            )
+                            if (snow) {
+                                Snowdrift(
+                                    modifier = Modifier.matchParentSize(),
+                                    enabled = true,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = LeakTapTarget)
+                                    .clip(RoundedCornerShape(LeakRadiusRow))
+                                    .clickable {
+                                        haptics()
+                                        showModelSheet = true
+                                    }
+                                    .padding(horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                LeakIcon(
+                                    icon = LeakIcons.SlidersHorizontal,
+                                    contentDescription = null,
+                                    tint = LeakColors.Muted,
+                                    size = 16.dp,
+                                )
+                                Text(
+                                    text = if (form.isFree) {
+                                        FreeModels.label(form.modelId)
+                                    } else {
+                                        "${form.modelId} · $providerName"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LeakColors.Muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (form.isFree) FreeTag()
+                                LeakIcon(
+                                    icon = LeakIcons.ChevronDown,
+                                    contentDescription = "Choose model",
+                                    tint = LeakColors.Muted,
+                                    size = 14.dp,
+                                )
+                            }
+                            LeakIconButton(
+                                icon = LeakIcons.RefreshCw,
+                                contentDescription = "Rotate exit",
+                                onClick = { vm.rotateNow() },
+                                enabled = !busy && !connection.busy,
+                                tint = LeakColors.Muted,
+                                iconSize = 18.dp,
+                            )
+                            LeakIconButton(
+                                icon = LeakIcons.Search,
+                                contentDescription = "Search chats",
+                                onClick = { showSearch = true },
+                                tint = LeakColors.Muted,
+                                iconSize = 18.dp,
+                            )
+                            val canAct = busy || input.isNotBlank()
+                            val sendShape = RoundedCornerShape(LeakRadiusRow)
+                            Box(
+                                modifier = Modifier
+                                    .size(LeakTapTarget)
+                                    .clip(sendShape)
+                                    .background(if (canAct) LeakColors.Red else LeakColors.SurfaceRaised)
+                                    .border(1.dp, if (canAct) LeakColors.Red else LeakColors.Border, sendShape)
+                                    .clickable {
+                                        haptics()
+                                        if (busy) {
+                                            vm.stop()
+                                        } else {
+                                            submitInput()
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                LeakIcon(
+                                    icon = if (busy) LeakIcons.Square else LeakIcons.Send,
+                                    contentDescription = if (busy) "Stop generating" else "Send",
+                                    tint = if (canAct) LeakColors.White else LeakColors.Muted,
+                                    size = 20.dp,
+                                )
+                                SendSparkle(
+                                    trigger = sparkleTrigger,
+                                    modifier = Modifier.matchParentSize(),
+                                    enabled = holiday && !performanceMode,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (!stripAtTop) {
+                Spacer(Modifier.height(4.dp))
+                TabStrip(
+                    hazeState = hazeState,
+                    isTop = false,
+                    sidebarLayout = false,
+                    tabs = tabs,
+                    activeId = activeId,
+                    busy = busy,
+                    onOpenDrawer = { drawerOpen = true },
+                    onNewChat = { vm.newChat() },
+                    onSelectTab = { vm.selectSession(it) },
+                    onCloseTab = { closeTabWithUndo(it) },
+                    onLongPressTab = { menuSession = it },
+                )
+            }
+        }
+
+        if (drawerOpen) {
+            SessionDrawer(
+                hazeState = hazeState,
+                sessions = sessions,
+                pinnedIds = pinnedSessions,
+                version = version,
+                lights = lights && !performanceMode,
+                onClose = { drawerOpen = false },
+                onNewChat = {
+                    vm.newChat()
+                    drawerOpen = false
+                },
+                onSelectSession = { id ->
+                    vm.selectSession(id)
+                    drawerOpen = false
+                },
+                onSessionMenu = { session -> menuSession = session },
+                onOpenSearch = {
+                    drawerOpen = false
+                    showSearch = true
+                },
+                onOpenSettings = {
+                    drawerOpen = false
+                    showSettings = true
+                },
+            )
+        }
+
+        if (showModelSheet) {
+            ModelSheet(
+                hazeState = hazeState,
+                initial = form,
+                favorites = favoriteModels,
+                recent = recentModels,
+                disabled = disabledModels,
+                usedTokens = usedTokens,
+                onSelect = { baseUrl, modelId ->
+                    vm.selectModel(baseUrl, modelId)
+                    showModelSheet = false
+                },
+                onAddFavorite = { id -> vm.addFavoriteModel(id) },
+                onRemoveFavorite = { id -> vm.removeFavoriteModel(id) },
+                onDismiss = { showModelSheet = false },
+            )
+        }
+
+        menuSession?.let { session ->
+            SessionActionSheet(
+                hazeState = hazeState,
+                session = session,
+                pinned = session.id in pinnedSet,
+                isOpenTab = session.id in openTabs,
+                onDismiss = { menuSession = null },
+                onPin = {
+                    vm.togglePinnedSession(session.id)
+                    menuSession = null
+                },
+                onRename = {
+                    menuSession = null
+                    renameTarget = session
+                },
+                onShare = {
+                    menuSession = null
+                    shareSession(session.id)
+                },
+                onCloseOthers = {
+                    menuSession = null
+                    vm.closeOtherTabs(session.id)
+                },
+                onClear = {
+                    menuSession = null
+                    if (session.id != activeId) vm.selectSession(session.id)
+                    vm.clearCurrent()
+                },
+                onDelete = {
+                    menuSession = null
+                    vm.deleteSession(session.id)
+                },
+                onCloseTab = {
+                    menuSession = null
+                    closeTabWithUndo(session.id)
+                },
+            )
+        }
+
+        renameTarget?.let { session ->
+            RenameDialog(
+                hazeState = hazeState,
+                session = session,
+                onDismiss = { renameTarget = null },
+                onSave = { title ->
+                    vm.renameSession(session.id, title)
+                    renameTarget = null
+                },
+            )
+        }
+
+        actionItem?.let { item ->
+            MessageActionDialog(
+                hazeState = hazeState,
+                item = item,
+                onDismiss = { actionItem = null },
+                onCopy = {
+                    clipboard.setText(AnnotatedString(item.text))
+                    actionItem = null
+                },
+                onShare = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, item.text)
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(send, "Share message")) }
+                    actionItem = null
+                },
+            )
+        }
+
+        if (showProvider) {
+            ProviderDialog(
+                title = "Primary provider",
+                initialName = providers.firstOrNull()?.name ?: "Free",
+                initialBaseUrl = form.baseUrl,
+                initialModelId = form.modelId,
+                initialApiKey = form.apiKey,
+                showName = false,
+                rotationOn = rotationOn,
+                onRotationChange = { vm.setRotationEnabled(it) },
+                showCredits = true,
+                onDismiss = { showProvider = false },
+                onSave = { _, base, model, key ->
+                    vm.saveProvider(base, model, key)
+                    showProvider = false
+                },
+                hazeState = hazeState,
+            )
+        }
     }
 }
 
@@ -560,1009 +1162,705 @@ private fun EngineSetupGate(vm: ChatViewModel) {
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatContent(
-    messages: List<ChatViewModel.Item>,
-    status: String?,
+private fun TabStrip(
+    hazeState: HazeState,
+    isTop: Boolean,
+    sidebarLayout: Boolean,
+    tabs: List<ChatViewModel.SessionSummary>,
+    activeId: String,
     busy: Boolean,
-    form: ChatViewModel.ProviderForm,
-    latency: Int?,
-    rotationOn: Boolean,
-    hideStatus: Boolean,
-    online: Boolean,
-    soundOn: Boolean,
-    snow: Boolean,
-    lights: Boolean,
-    holiday: Boolean,
-    performanceMode: Boolean,
-    favorites: List<String>,
-    input: String,
-    onInputChange: (String) -> Unit,
-    listState: androidx.compose.foundation.lazy.LazyListState,
-    sparkleTrigger: Int,
-    onOpenModelSheet: () -> Unit,
-    onAddFavorite: (String) -> Unit,
-    onRemoveFavorite: (String) -> Unit,
-    onMenu: () -> Unit,
-    onSearch: () -> Unit,
-    onRotate: () -> Unit,
-    onStop: () -> Unit,
-    onRetry: () -> Unit,
-    onStarter: (String) -> Unit,
-    onSend: () -> Unit,
+    onOpenDrawer: () -> Unit,
+    onNewChat: () -> Unit,
+    onSelectTab: (String) -> Unit,
+    onCloseTab: (String) -> Unit,
+    onLongPressTab: (ChatViewModel.SessionSummary) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val haptics = LocalHapticFeedback.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 25) }.getOrNull() }
-    DisposableEffect(Unit) {
-        onDispose { runCatching { tone?.release() } }
-    }
-    fun chime(type: Int) {
-        if (!soundOn) return
-        if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
-        runCatching { tone?.startTone(type, 60) }
-    }
-    var wasBusy by remember { mutableStateOf(false) }
-    LaunchedEffect(busy) {
-        if (wasBusy && !busy) chime(ToneGenerator.TONE_PROP_ACK)
-        wasBusy = busy
-    }
-    val atBottom by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            info.totalItemsCount == 0 || last >= info.totalItemsCount - 1
-        }
-    }
-    LaunchedEffect(messages.size, messages.lastOrNull()?.text) {
-        if (messages.isNotEmpty() && (messages.last().kind == ChatViewModel.Kind.USER || atBottom)) {
-            listState.animateScrollToItem(messages.lastIndex)
-        }
-    }
-
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
-    var actionItem by remember { mutableStateOf<ChatViewModel.Item?>(null) }
-    var statusExpanded by remember { mutableStateOf(false) }
-
-    val estimator = remember { TokenEstimator() }
-    val usedTokens = remember(messages) {
-        estimator.estimate(
-            messages
-                .filter { it.text.isNotBlank() && (it.kind == ChatViewModel.Kind.USER || it.kind == ChatViewModel.Kind.ASSISTANT) }
-                .map {
-                    ChatMessage(
-                        role = if (it.kind == ChatViewModel.Kind.USER) Role.USER else Role.ASSISTANT,
-                        content = it.text,
-                    )
-                },
-        )
-    }
-
+    val stripShape = RoundedCornerShape(0.dp)
     Column(
         modifier = Modifier
-            .fillMaxSize()
-            .imePadding(),
-    ) {
-        TopAppBar(
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background,
-                titleContentColor = MaterialTheme.colorScheme.onBackground,
-            ),
-            navigationIcon = {
-                IconButton(
-                    onClick = onMenu,
-                    modifier = Modifier.size(LeakTapTarget),
-                ) {
-                    Icon(Icons.Default.Menu, contentDescription = "Menu", tint = MaterialTheme.colorScheme.onBackground)
-                }
-            },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Leak",
-                        fontWeight = FontWeight.Black,
-                        fontSize = 18.sp,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Text(
-                        "Code",
-                        fontWeight = FontWeight.Black,
-                        fontSize = 18.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            },
-            actions = {
-                TokenRing(
-                    usedTokens = usedTokens,
-                    contextWindow = form.contextWindow,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                IconButton(
-                    onClick = onSearch,
-                    modifier = Modifier.size(LeakTapTarget),
-                ) {
-                    Icon(Icons.Default.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.primary)
-                }
-                TextButton(
-                    onClick = onRotate,
-                    enabled = !busy,
-                    modifier = Modifier.heightIn(min = LeakTapTarget),
-                ) {
-                    Text("Rotate", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                }
-            },
-        )
-        Text(
-            "Your keys. Your providers. Your agent.",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-        )
-        if (lights) {
-            StringLights(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                enabled = !performanceMode,
+            .fillMaxWidth()
+            .glassPanel(
+                hazeState = hazeState,
+                shape = stripShape,
+                cornerRadius = 0.dp,
+                border = false,
             )
-        }
-        if (!online) {
-            Card(
+            .then(if (isTop) Modifier.statusBarsPadding() else Modifier),
+    ) {
+        if (!isTop) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .glassBorder(cornerRadius = LeakRadius, shine = !performanceMode),
-                shape = MaterialTheme.shapes.medium,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            ) {
-                Text(
-                    "Offline — your draft is kept. Sending will fail until you reconnect.",
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
+                    .height(1.dp)
+                    .background(LeakColors.Border),
+            )
         }
-
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            if (messages.isEmpty() && snow) {
-                Snowfall(
-                    modifier = Modifier.matchParentSize(),
-                    enabled = true,
-                )
-            }
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (messages.isEmpty()) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                if (form.isFree) {
-                                    "LeakCode · ${FreeModels.label(form.modelId)} · Free, no key"
-                                } else {
-                                    "LeakCode · ${form.modelId}"
-                                },
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            STARTER_PROMPTS.forEach { prompt ->
-                                Card(
-                                    shape = MaterialTheme.shapes.medium,
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = LeakTapTarget)
-                                        .glassBorder(cornerRadius = LeakRadius, shine = !performanceMode)
-                                        .clickable(enabled = !busy) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            chime(ToneGenerator.TONE_PROP_BEEP)
-                                            onStarter(prompt)
-                                        },
-                                ) {
-                                    Text(
-                                        prompt,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.padding(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                items(messages, key = { it.id }) { item ->
-                    when (item.kind) {
-                        ChatViewModel.Kind.USER -> MessageBubble(item, onLongPress = { actionItem = item })
-                        ChatViewModel.Kind.ASSISTANT -> if (busy && item.text.isBlank()) {
-                            ShimmerBlock(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.7f)
-                                    .padding(horizontal = 4.dp, vertical = 8.dp),
-                                enabled = holiday && !performanceMode,
-                            )
-                        } else {
-                            MessageBubble(item, onLongPress = { actionItem = item })
-                        }
-                        ChatViewModel.Kind.THINKING -> Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                        ) {
-                            if (lights) {
-                                ThinkingLights(enabled = !performanceMode)
-                            }
-                            Text(
-                                item.text.ifBlank { "Thinking" },
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                            )
-                        }
-                        ChatViewModel.Kind.ERROR -> Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
-                        ) {
-                            Text(
-                                item.text,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                onClick = onRetry,
-                                enabled = !busy,
-                                modifier = Modifier.heightIn(min = LeakTapTarget),
-                            ) {
-                                Text("Retry", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
-            if (!atBottom && messages.isNotEmpty()) {
-                FloatingActionButton(
-                    onClick = {
-                        scope.launch {
-                            listState.animateScrollToItem(messages.lastIndex)
-                        }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp),
-                    shape = MaterialTheme.shapes.medium,
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ) {
-                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Jump to bottom")
-                }
-            }
-        }
-
-        val statusLine = status ?: if (busy) "Working…" else null
-        if (!hideStatus) {
-            statusLine?.let { line ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .glassBorder(cornerRadius = LeakRadius, shine = !performanceMode)
-                        .clickable { statusExpanded = !statusExpanded },
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            if (lights) {
-                                StatusLight(latencyMs = latency, online = online, enabled = !performanceMode)
-                            }
-                            Text(
-                                line,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                latency?.let { "$it ms" } ?: "—",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                        if (statusExpanded) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Model: ${form.modelId} · ${form.contextWindow} tokens" +
-                                    if (form.isFree) " · Free (no key)" else "",
-                                color = MaterialTheme.colorScheme.onSurface,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                            Text(
-                                "Endpoint: ${form.baseUrl}",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                "Exit rotation: ${if (rotationOn) "On" else "Off"}",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                            Text(
-                                "Latency: ${latency?.let { "$it ms" } ?: "not measured yet"} · context ≈ $usedTokens tokens",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .height(48.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    GlassTextField(
-                        value = input,
-                        onValueChange = onInputChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = "Ask LeakCode anything...",
-                        maxLines = 5,
+            LeakIconButton(
+                icon = LeakIcons.PanelLeft,
+                contentDescription = "Sessions",
+                onClick = onOpenDrawer,
+                tint = LeakColors.Text,
+            )
+            if (sidebarLayout) {
+                val activeTitle = tabs.firstOrNull { it.id == activeId }?.title ?: "leakcode"
+                Text(
+                    text = activeTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = LeakColors.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp),
+                )
+                if (busy) {
+                    LeakSpinner(
+                        modifier = Modifier.padding(end = 4.dp),
+                        contentDescription = "Generating",
+                        tint = LeakColors.Red,
+                        size = 16.dp,
                     )
-                    if (snow) {
-                        Snowdrift(
-                            modifier = Modifier.matchParentSize(),
-                            enabled = true,
+                }
+                LeakIconButton(
+                    icon = LeakIcons.Plus,
+                    contentDescription = "New chat",
+                    onClick = onNewChat,
+                    tint = LeakColors.Text,
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(24.dp)
+                        .background(LeakColors.Border),
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    tabs.forEachIndexed { index, session ->
+                        if (index > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(20.dp)
+                                    .background(LeakColors.Border.copy(alpha = 0.6f)),
+                            )
+                        }
+                        SessionTab(
+                            session = session,
+                            active = session.id == activeId,
+                            busy = busy,
+                            onSelect = { onSelectTab(session.id) },
+                            onClose = { onCloseTab(session.id) },
+                            onLongPress = { onLongPressTab(session) },
                         )
                     }
                 }
-                Box(contentAlignment = Alignment.Center) {
-                    Button(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            chime(ToneGenerator.TONE_PROP_BEEP)
-                            if (busy) onStop() else onSend()
-                        },
-                        enabled = busy || input.isNotBlank(),
-                        shape = MaterialTheme.shapes.medium,
-                        contentPadding = PaddingValues(0.dp),
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        modifier = Modifier
-                            .size(LeakTapTarget)
-                            .glassBorder(cornerRadius = LeakRadius, shine = !performanceMode),
-                    ) {
-                        if (busy) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Stop generating",
-                                modifier = Modifier.size(22.dp),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = LeakIcons.SendArrow,
-                                contentDescription = "Send",
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    SendSparkle(
-                        trigger = sparkleTrigger,
-                        modifier = Modifier.matchParentSize(),
-                        enabled = holiday && !performanceMode,
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                InputChip(
-                    label = "Model: ${if (form.isFree) FreeModels.label(form.modelId) else form.modelId}",
-                    onClick = onOpenModelSheet,
-                    shine = !performanceMode,
+                LeakIconButton(
+                    icon = LeakIcons.Plus,
+                    contentDescription = "New chat",
+                    onClick = onNewChat,
+                    tint = LeakColors.Text,
                 )
             }
         }
-    }
-
-    actionItem?.let { item ->
-        AlertDialog(
-            onDismissRequest = { actionItem = null },
-            modifier = Modifier.glassBorder(cornerRadius = LeakRadius, shine = false),
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Message", color = MaterialTheme.colorScheme.onSurface) },
-            text = {
-                Text(
-                    item.text.ifBlank { "(empty)" },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 6,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(item.text))
-                        actionItem = null
-                    },
-                    modifier = Modifier.heightIn(min = LeakTapTarget),
-                ) {
-                    Text("Copy", color = MaterialTheme.colorScheme.primary)
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(
-                        onClick = {
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, item.text)
-                            }
-                            context.startActivity(Intent.createChooser(send, "Share message"))
-                            actionItem = null
-                        },
-                        modifier = Modifier.heightIn(min = LeakTapTarget),
-                    ) {
-                        Text("Share", color = MaterialTheme.colorScheme.primary)
-                    }
-                    TextButton(
-                        onClick = { actionItem = null },
-                        modifier = Modifier.heightIn(min = LeakTapTarget),
-                    ) {
-                        Text("Close", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            },
-        )
+        if (isTop) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(LeakColors.Border),
+            )
+        }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppDrawer(
-    version: String,
-    sessions: List<ChatViewModel.SessionSummary>,
+private fun SessionTab(
+    session: ChatViewModel.SessionSummary,
+    active: Boolean,
+    busy: Boolean,
+    onSelect: () -> Unit,
     onClose: () -> Unit,
-    onNewChat: () -> Unit,
-    onClearChat: () -> Unit,
-    onSelectSession: (String) -> Unit,
-    onDeleteSession: (String) -> Unit,
-    onOpenChat: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenSearch: () -> Unit,
+    onLongPress: () -> Unit,
 ) {
-    ModalDrawerSheet(
-        drawerContainerColor = Color.Black,
-        drawerContentColor = MaterialTheme.colorScheme.onSurface,
-        drawerShape = RoundedCornerShape(topEnd = LeakRadius, bottomEnd = LeakRadius),
-        modifier = Modifier.glassBorder(cornerRadius = LeakRadius, shine = false),
+    val shape = RoundedCornerShape(topStart = LeakRadiusTab, topEnd = LeakRadiusTab)
+    val shortTitle = remember(session.title) {
+        val clean = session.title.trim().ifBlank { "New chat" }
+        if (clean.length > 16) clean.take(16).trimEnd() + "…" else clean
+    }
+    Box(
+        modifier = Modifier
+            .height(LeakTapTarget)
+            .clip(shape)
+            .background(if (active) LeakColors.Surface else Color.Transparent)
+            .combinedClickable(onClick = onSelect, onLongClick = onLongPress),
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Image(
-                painter = painterResource(R.drawable.banner),
-                contentDescription = "LeakCode banner",
-                contentScale = ContentScale.Crop,
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(2.4f),
-            )
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    .fillMaxHeight()
+                    .padding(start = 10.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (active && busy) {
+                    LeakSpinner(
+                        contentDescription = "Generating",
+                        tint = LeakColors.Red,
+                        size = 13.dp,
+                    )
+                } else if (session.hasError) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(LeakColors.RedText, CircleShape),
+                    )
+                }
                 Text(
-                    "App by @smugglingbitcoins · @larplaw",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = shortTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (active) LeakColors.Text else LeakColors.Muted,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 140.dp),
                 )
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            NavigationDrawerItem(
-                label = { Text("Chat") },
-                selected = false,
-                onClick = {
-                    onOpenChat()
-                    onClose()
-                },
-                icon = { Icon(LeakIcons.ChatBubble, contentDescription = null) },
-                modifier = Modifier.heightIn(min = LeakTapTarget),
+            Box(
+                modifier = Modifier
+                    .size(LeakTapTarget)
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center,
+            ) {
+                LeakIcon(
+                    icon = LeakIcons.X,
+                    contentDescription = "Close tab ${session.title}",
+                    tint = if (active) LeakColors.RedText else LeakColors.Muted,
+                    size = 14.dp,
+                )
+            }
+        }
+        if (active) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(LeakColors.Red),
             )
-            NavigationDrawerItem(
-                label = { Text("Search") },
-                selected = false,
-                onClick = {
-                    onOpenSearch()
-                    onClose()
-                },
-                icon = { Icon(Icons.Default.Search, contentDescription = null) },
-                modifier = Modifier.heightIn(min = LeakTapTarget),
-            )
-            NavigationDrawerItem(
-                label = { Text("Settings") },
-                selected = false,
-                onClick = {
-                    onOpenSettings()
-                    onClose()
-                },
-                icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                modifier = Modifier.heightIn(min = LeakTapTarget),
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+    }
+}
+
+@Composable
+private fun SessionDrawer(
+    hazeState: HazeState,
+    sessions: List<ChatViewModel.SessionSummary>,
+    pinnedIds: List<String>,
+    version: String,
+    lights: Boolean,
+    onClose: () -> Unit,
+    onNewChat: () -> Unit,
+    onSelectSession: (String) -> Unit,
+    onSessionMenu: (ChatViewModel.SessionSummary) -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val shape = RoundedCornerShape(topEnd = LeakRadius, bottomEnd = LeakRadius)
+    val pinnedSet = remember(pinnedIds) { pinnedIds.toSet() }
+    val pinned = remember(sessions, pinnedIds) {
+        pinnedIds.mapNotNull { id -> sessions.firstOrNull { it.id == id } }
+    }
+    val others = remember(sessions, pinnedSet) { sessions.filterNot { it.id in pinnedSet } }
+    val grouped = remember(others) {
+        val out = mutableListOf<Pair<String, List<ChatViewModel.SessionSummary>>>()
+        val current = mutableListOf<ChatViewModel.SessionSummary>()
+        var label = ""
+        for (session in others) {
+            val next = dayLabel(session.updatedAt)
+            if (next != label && current.isNotEmpty()) {
+                out += label to current.toList()
+                current.clear()
+            }
+            label = next
+            current += session
+        }
+        if (current.isNotEmpty()) out += label to current.toList()
+        out
+    }
+    val now = remember { System.currentTimeMillis() }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(LeakColors.Scrim)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClose,
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(0.86f)
+                .glassPanel(
+                    hazeState = hazeState,
+                    shape = shape,
+                    cornerRadius = LeakRadius,
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 8.dp, top = 8.dp),
+                    .padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    "Sessions",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
+                LeakWordmark(
+                    size = 22.sp,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(
-                    onClick = onNewChat,
-                    modifier = Modifier.heightIn(min = LeakTapTarget),
-                ) {
-                    Text("New chat", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                }
+                LeakIconButton(
+                    icon = LeakIcons.Search,
+                    contentDescription = "Search chats",
+                    onClick = onOpenSearch,
+                    tint = LeakColors.Text,
+                )
+                LeakIconButton(
+                    icon = LeakIcons.X,
+                    contentDescription = "Close sessions",
+                    onClick = onClose,
+                    tint = LeakColors.Muted,
+                )
             }
+            if (lights) {
+                StringLights(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    enabled = true,
+                )
+            }
+            LeakButton(
+                text = "New chat",
+                onClick = onNewChat,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                style = LeakButtonStyle.Primary,
+                icon = LeakIcons.Plus,
+            )
+            SectionLabel(
+                text = "Sessions",
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
+            )
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .verticalScroll(rememberScrollState()),
             ) {
-                sessions.forEach { session ->
-                    val time = remember(session.updatedAt) {
-                        SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(session.updatedAt))
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                if (session.active) MaterialTheme.colorScheme.surfaceVariant
-                                else Color.Transparent,
-                                MaterialTheme.shapes.medium,
-                            )
-                            .glassBorder(cornerRadius = LeakRadius, shine = false)
-                            .clickable { onSelectSession(session.id) }
-                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                session.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (session.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = if (session.active) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                if (session.active) "$time · current" else time,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        TextButton(
-                            onClick = { onDeleteSession(session.id) },
-                            modifier = Modifier.heightIn(min = LeakTapTarget),
-                        ) {
-                            Text(
-                                "Delete",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                TextButton(
-                    onClick = onClearChat,
-                    modifier = Modifier.heightIn(min = LeakTapTarget),
-                ) {
-                    Text("Clear current chat", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Text(
-                "Version $version",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun BottomTabBar(
-    selected: AppTab,
-    onSelect: (AppTab) -> Unit,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 8.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .height(64.dp),
-        ) {
-            listOf(AppTab.CHAT, AppTab.SETTINGS).forEach { tab ->
-                val active = tab == selected
-                val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable { onSelect(tab) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(64.dp)
-                                .height(32.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (active) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                            RoundedCornerShape(50),
-                                        ),
-                                )
-                            }
-                            Icon(
-                                imageVector = if (tab == AppTab.CHAT) LeakIcons.ChatBubble else Icons.Default.Settings,
-                                contentDescription = tab.label,
-                                tint = tint,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            if (active) {
-                                OrnamentBadge(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 2.dp, end = 8.dp),
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            tab.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tint,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                if (pinned.isNotEmpty()) {
+                    SectionLabel(
+                        text = "Pinned",
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+                    )
+                    pinned.forEach { session ->
+                        DrawerSessionRow(
+                            session = session,
+                            pinned = true,
+                            time = sessionTimeLabel(session.updatedAt, now),
+                            onSelect = { onSelectSession(session.id) },
+                            onMenu = { onSessionMenu(session) },
                         )
                     }
-                    if (active) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .width(24.dp)
-                                .height(2.dp)
-                                .background(MaterialTheme.colorScheme.primary),
+                }
+                grouped.forEach { (label, list) ->
+                    SectionLabel(
+                        text = label,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
+                    )
+                    list.forEach { session ->
+                        DrawerSessionRow(
+                            session = session,
+                            pinned = false,
+                            time = sessionTimeLabel(session.updatedAt, now),
+                            onSelect = { onSelectSession(session.id) },
+                            onMenu = { onSessionMenu(session) },
                         )
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun OrnamentBadge(modifier: Modifier = Modifier) {
-    Canvas(modifier.size(10.dp)) {
-        val c = Offset(size.width / 2f, size.height / 2f)
-        val r = size.minDimension / 2f
-        val star = Path().apply {
-            moveTo(c.x, c.y - r)
-            quadraticBezierTo(c.x, c.y, c.x + r, c.y)
-            quadraticBezierTo(c.x, c.y, c.x, c.y + r)
-            quadraticBezierTo(c.x, c.y, c.x - r, c.y)
-            quadraticBezierTo(c.x, c.y, c.x, c.y - r)
-            close()
-        }
-        drawPath(star, Holiday.Gold)
-    }
-}
-
-/** Wreath-style context ring: estimated transcript tokens / model window. */
-@Composable
-private fun TokenRing(
-    usedTokens: Int,
-    contextWindow: Int,
-    modifier: Modifier = Modifier,
-) {
-    val fraction = if (contextWindow <= 0) 0f else (usedTokens.toFloat() / contextWindow).coerceIn(0f, 1f)
-    val color = when {
-        fraction > 0.85f -> MaterialTheme.colorScheme.tertiary
-        fraction > 0.6f -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.secondary
-    }
-    val track = MaterialTheme.colorScheme.outlineVariant
-    Box(
-        modifier = modifier.size(36.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = 2.dp.toPx()
-            val d = size.minDimension
-            val inset = stroke * 2.5f
-            drawArc(
-                color = track,
-                startAngle = 0f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = androidx.compose.ui.geometry.Size(d - inset * 2, d - inset * 2),
-                style = Stroke(stroke),
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(LeakColors.Border),
             )
-            drawArc(
-                color = color,
-                startAngle = -90f,
-                sweepAngle = 360f * fraction,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = androidx.compose.ui.geometry.Size(d - inset * 2, d - inset * 2),
-                style = Stroke(stroke, cap = StrokeCap.Round),
-            )
-            // wreath leaves around the ring
-            val center = Offset(d / 2f, d / 2f)
-            val leafR = d / 2f - stroke * 0.5f
-            repeat(12) { i ->
-                val a = (i * 30f) * PI.toFloat() / 180f
-                drawCircle(
-                    color = Holiday.Pine.copy(alpha = if (i / 12f <= fraction) 1f else 0.45f),
-                    radius = 1.2.dp.toPx(),
-                    center = Offset(center.x + cos(a) * leafR, center.y + sin(a) * leafR),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = LeakTapTarget)
+                    .clickable { onOpenSettings() }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LeakIcon(
+                    icon = LeakIcons.SlidersHorizontal,
+                    contentDescription = null,
+                    tint = LeakColors.Text,
+                    size = 18.dp,
+                )
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LeakColors.Text,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "v$version",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LeakColors.Muted,
                 )
             }
         }
-        Text(
-            "${(fraction * 100).toInt()}%",
-            fontSize = 8.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
 @Composable
-private fun InputChip(
-    label: String,
-    onClick: () -> Unit,
-    shine: Boolean = true,
+private fun DrawerSessionRow(
+    session: ChatViewModel.SessionSummary,
+    pinned: Boolean,
+    time: String,
+    onSelect: () -> Unit,
+    onMenu: () -> Unit,
 ) {
-    Box(
+    Row(
         modifier = Modifier
-            .heightIn(min = LeakTapTarget)
-            .glassBorder(cornerRadius = LeakRadius, shine = shine)
-            .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.medium)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .background(if (session.active) LeakColors.RedTint else Color.Transparent)
+            .combinedClickable(onClick = onSelect, onLongClick = onMenu),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(if (session.active) LeakColors.Red else Color.Transparent),
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (pinned) {
+                    LeakIcon(
+                        icon = LeakIcons.Pin,
+                        contentDescription = "Pinned",
+                        tint = LeakColors.Muted,
+                        size = 12.dp,
+                    )
+                }
+                if (session.hasError) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(LeakColors.RedText, CircleShape),
+                    )
+                }
+                Text(
+                    text = session.title.ifBlank { "New chat" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LeakColors.Text,
+                    fontWeight = if (session.active) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             Text(
-                label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
+                text = if (session.active) "$time · current" else time,
+                style = MaterialTheme.typography.labelSmall,
+                color = LeakColors.Muted,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Icon(
-                Icons.Default.KeyboardArrowDown,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
+        }
+        Box(
+            modifier = Modifier
+                .size(LeakTapTarget)
+                .clickable(onClick = onMenu),
+            contentAlignment = Alignment.Center,
+        ) {
+            LeakIcon(
+                icon = LeakIcons.Ellipsis,
+                contentDescription = "Chat actions",
+                tint = LeakColors.Muted,
+                size = 18.dp,
             )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GlassSheet(
+    hazeState: HazeState?,
+    onDismiss: () -> Unit,
+    title: String,
+    icon: Int? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    BackHandler(onBack = onDismiss)
+    val shape = RoundedCornerShape(topStart = LeakRadius, topEnd = LeakRadius)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(LeakColors.Scrim)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.9f)
+                .glassPanel(
+                    hazeState = hazeState,
+                    shape = shape,
+                    cornerRadius = LeakRadius,
+                ),
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 8.dp)
+                    .align(Alignment.CenterHorizontally)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .background(LeakColors.Border, RoundedCornerShape(2.dp)),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (icon != null) {
+                    LeakIcon(
+                        icon = icon,
+                        contentDescription = null,
+                        tint = LeakColors.Red,
+                        size = 20.dp,
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = LeakColors.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                LeakIconButton(
+                    icon = LeakIcons.X,
+                    contentDescription = "Close",
+                    onClick = onDismiss,
+                    tint = LeakColors.Muted,
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                content = content,
+            )
+        }
+    }
+}
+
 @Composable
 private fun ModelSheet(
+    hazeState: HazeState?,
     initial: ChatViewModel.ProviderForm,
     favorites: List<String>,
+    recent: List<String>,
+    disabled: List<String>,
+    usedTokens: Int,
     onSelect: (String, String) -> Unit,
     onAddFavorite: (String) -> Unit,
     onRemoveFavorite: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
-    var custom by remember { mutableStateOf(initial.modelId) }
-    val freeModels = remember(query) {
-        val q = query.trim()
-        FreeModels.all.filter {
-            q.isEmpty() || it.id.contains(q, ignoreCase = true) || it.label.contains(q, ignoreCase = true)
+    var custom by remember(initial.modelId) { mutableStateOf(initial.modelId) }
+    val q = query.trim()
+
+    fun isDisabled(id: String): Boolean = disabled.any { it.equals(id, ignoreCase = true) }
+    fun matches(id: String, label: String, extra: String = ""): Boolean {
+        if (q.isEmpty()) return true
+        return id.contains(q, ignoreCase = true) ||
+            label.contains(q, ignoreCase = true) ||
+            extra.contains(q, ignoreCase = true)
+    }
+    fun isFavorite(id: String): Boolean = favorites.any { it.equals(id, ignoreCase = true) }
+    fun baseFor(id: String): String = resolveModelBase(id, initial.baseUrl)
+    fun infoFor(id: String): ModelInfo = FreeModels.find(id) ?: presetModel(id)
+        ?: ModelInfo(id, FreeModels.label(id), OpenAiCompatAdapter.contextWindowFor(baseFor(id), id))
+
+    val favoritesShown = remember(q, favorites, disabled) {
+        favorites.filter { fav ->
+            !isDisabled(fav) && matches(fav, FreeModels.label(fav), presetModel(fav)?.label.orEmpty())
         }
     }
-    val providerGroups = remember(query) {
-        val q = query.trim()
+    val recentShown = remember(q, recent, disabled) {
+        recent.filter { id ->
+            !isDisabled(id) && matches(id, FreeModels.label(id), presetModel(id)?.label.orEmpty())
+        }
+    }
+    val freeModels = remember(q, disabled) {
+        FreeModels.all.filter { model ->
+            !isDisabled(model.id) && matches(model.id, model.label)
+        }
+    }
+    val providerGroups = remember(q, disabled) {
         OpenAiCompatAdapter.PRESETS.map { (name, preset) ->
             ProviderGroup(
                 name = name,
                 baseUrl = preset.first,
-                models = preset.second.filter {
-                    q.isEmpty() || name.contains(q, ignoreCase = true) ||
-                        it.id.contains(q, ignoreCase = true) || it.label.contains(q, ignoreCase = true) ||
-                        preset.first.contains(q, ignoreCase = true)
+                models = preset.second.filter { model ->
+                    !isDisabled(model.id) && matches(model.id, model.label, "$name ${preset.first}")
                 },
             )
         }.filter { it.models.isNotEmpty() }
     }
-    val favoritesShown = remember(favorites, query) {
-        val q = query.trim()
-        favorites.filter { q.isEmpty() || it.contains(q, ignoreCase = true) || FreeModels.label(it).contains(q, ignoreCase = true) }
-    }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.glassBorder(cornerRadius = LeakRadius, shine = false),
+    GlassSheet(
+        hazeState = hazeState,
+        onDismiss = onDismiss,
+        title = "Models",
+        icon = LeakIcons.SlidersHorizontal,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
-                .verticalScroll(rememberScrollState()),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                "Model",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                if (initial.isFree) {
+                text = if (initial.isFree) {
                     "Current: ${FreeModels.label(initial.modelId)} · Free, no API key"
                 } else {
                     "Current: ${initial.modelId} · ${initial.baseUrl}"
                 },
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
+                color = LeakColors.RedText,
             )
-            GlassTextField(
+            Text(
+                text = "Context ≈ $usedTokens / ${formatContextWindow(initial.contextWindow)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = LeakColors.Muted,
+            )
+            LeakTextField(
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = "Search models or providers",
                 singleLine = true,
                 leadingIcon = {
-                    Icon(
-                        Icons.Default.Search,
+                    LeakIcon(
+                        icon = LeakIcons.Search,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = LeakColors.Muted,
+                        size = 18.dp,
                     )
                 },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Clear model search",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        LeakIconButton(
+                            icon = LeakIcons.X,
+                            contentDescription = "Clear model search",
+                            onClick = { query = "" },
+                            tint = LeakColors.Muted,
+                            iconSize = 16.dp,
+                        )
                     }
+                } else {
+                    null
                 },
             )
 
-            ModelSectionHeader("Favorites")
-            if (favoritesShown.isEmpty()) {
-                Text(
-                    if (favorites.isEmpty()) "No favorites yet. Star a model to pin it here."
-                    else "No favorites match this search.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
+            if (favoritesShown.isNotEmpty()) {
+                SectionLabel(text = "Favorites")
                 favoritesShown.forEach { fav ->
-                    val model = FreeModels.find(fav) ?: presetModel(fav)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = LeakTapTarget)
-                            .clickable { onSelect(resolveModelBase(fav, initial.baseUrl), fav) }
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            Icons.Default.Star,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                model?.label ?: fav,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                if (model != null) "${model.id} · ${formatContextWindow(model.contextWindow)}" else fav,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        IconButton(
-                            onClick = { onRemoveFavorite(fav) },
-                            modifier = Modifier.size(LeakTapTarget),
-                        ) {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Remove favorite",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    val model = infoFor(fav)
+                    CatalogModelRow(
+                        model = model,
+                        baseUrl = baseFor(fav),
+                        selected = initial.modelId == fav,
+                        favorite = true,
+                        showFreeTag = FreeModels.find(fav) != null,
+                        onSelect = onSelect,
+                        onToggleFavorite = { id -> onRemoveFavorite(id) },
+                    )
                 }
             }
 
-            ModelSectionHeader("Free · OpenCode · no API key (${freeModels.size})")
+            if (recentShown.isNotEmpty()) {
+                SectionLabel(text = "Recent")
+                recentShown.forEach { id ->
+                    val model = infoFor(id)
+                    CatalogModelRow(
+                        model = model,
+                        baseUrl = baseFor(id),
+                        selected = initial.modelId == id,
+                        favorite = isFavorite(id),
+                        showFreeTag = FreeModels.find(id) != null,
+                        onSelect = onSelect,
+                        onToggleFavorite = { target ->
+                            if (isFavorite(target)) onRemoveFavorite(target) else onAddFavorite(target)
+                        },
+                    )
+                }
+            }
+
+            SectionLabel(text = "Free · no API key (${freeModels.size})")
             if (freeModels.isEmpty()) {
                 Text(
-                    "No free models match this search.",
+                    text = "No free models match this search.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = LeakColors.Muted,
                 )
             } else {
                 freeModels.forEach { model ->
@@ -1570,39 +1868,42 @@ private fun ModelSheet(
                         model = model,
                         baseUrl = FreeModels.BASE_URL,
                         selected = initial.isFree && initial.modelId == model.id,
-                        favorite = favorites.any { it.equals(model.id, ignoreCase = true) },
+                        favorite = isFavorite(model.id),
+                        showFreeTag = true,
                         onSelect = onSelect,
                         onToggleFavorite = { id ->
-                            if (favorites.any { it.equals(id, ignoreCase = true) }) onRemoveFavorite(id) else onAddFavorite(id)
+                            if (isFavorite(id)) onRemoveFavorite(id) else onAddFavorite(id)
                         },
                     )
                 }
             }
 
             providerGroups.forEach { group ->
-                ModelSectionHeader("${group.name} · ${group.baseUrl}")
+                SectionLabel(text = "${group.name} · ${group.baseUrl}")
                 group.models.forEach { model ->
                     CatalogModelRow(
                         model = model,
                         baseUrl = group.baseUrl,
-                        selected = !initial.isFree && initial.baseUrl.trimEnd('/') == group.baseUrl.trimEnd('/') &&
+                        selected = !initial.isFree &&
+                            initial.baseUrl.trimEnd('/') == group.baseUrl.trimEnd('/') &&
                             initial.modelId == model.id,
-                        favorite = favorites.any { it.equals(model.id, ignoreCase = true) },
+                        favorite = isFavorite(model.id),
+                        showFreeTag = false,
                         onSelect = onSelect,
                         onToggleFavorite = { id ->
-                            if (favorites.any { it.equals(id, ignoreCase = true) }) onRemoveFavorite(id) else onAddFavorite(id)
+                            if (isFavorite(id)) onRemoveFavorite(id) else onAddFavorite(id)
                         },
                     )
                 }
             }
 
-            ModelSectionHeader("Custom model")
+            SectionLabel(text = "Custom model")
             Text(
-                "Use any model id with the current endpoint (${initial.baseUrl}). Change the endpoint, API key, or failover order in Settings → Models & provider.",
+                text = "Use any model id with the current endpoint (${initial.baseUrl}). Change the endpoint, API key or failover order in Settings > Providers.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = LeakColors.Muted,
             )
-            GlassTextField(
+            LeakTextField(
                 value = custom,
                 onValueChange = { custom = it },
                 modifier = Modifier.fillMaxWidth(),
@@ -1610,10 +1911,12 @@ private fun ModelSheet(
                 singleLine = true,
             )
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button(
+                LeakButton(
+                    text = "Use custom model",
                     onClick = {
                         val m = custom.trim()
                         if (m.isNotEmpty()) {
@@ -1622,47 +1925,24 @@ private fun ModelSheet(
                         }
                     },
                     enabled = custom.isNotBlank(),
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.heightIn(min = LeakTapTarget),
-                ) {
-                    Text("Use custom model")
-                }
-                TextButton(
+                    style = LeakButtonStyle.Primary,
+                    compact = true,
+                )
+                LeakButton(
+                    text = if (isFavorite(initial.modelId)) "Unfavorite current" else "Favorite current",
                     onClick = {
-                        if (favorites.any { it.equals(initial.modelId, ignoreCase = true) }) {
+                        if (isFavorite(initial.modelId)) {
                             onRemoveFavorite(initial.modelId)
                         } else {
                             onAddFavorite(initial.modelId)
                         }
                     },
-                    modifier = Modifier.heightIn(min = LeakTapTarget),
-                ) {
-                    Text(
-                        if (favorites.any { it.equals(initial.modelId, ignoreCase = true) }) "Unfavorite current"
-                        else "Favorite current",
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
+                    style = LeakButtonStyle.Ghost,
+                    compact = true,
+                )
             }
         }
     }
-}
-
-private data class ProviderGroup(
-    val name: String,
-    val baseUrl: String,
-    val models: List<ModelInfo>,
-)
-
-@Composable
-private fun ModelSectionHeader(title: String) {
-    Spacer(Modifier.height(4.dp))
-    Text(
-        title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.SemiBold,
-    )
 }
 
 @Composable
@@ -1671,46 +1951,629 @@ private fun CatalogModelRow(
     baseUrl: String,
     selected: Boolean,
     favorite: Boolean,
+    showFreeTag: Boolean,
     onSelect: (String, String) -> Unit,
     onToggleFavorite: (String) -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = LeakTapTarget)
-            .clickable { onSelect(baseUrl, model.id) }
-            .padding(start = 8.dp, end = 0.dp),
+            .heightIn(min = LeakTapTarget),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                if (selected) "${model.label} · current" else model.label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                "${model.id} · ${formatContextWindow(model.contextWindow)} context",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        IconButton(
-            onClick = { onToggleFavorite(model.id) },
-            modifier = Modifier.size(LeakTapTarget),
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = LeakTapTarget)
+                .clickable { onSelect(baseUrl, model.id) }
+                .padding(end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(
-                Icons.Default.Star,
-                contentDescription = if (favorite) "Remove favorite" else "Add favorite",
-                tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+            if (selected) {
+                LeakIcon(
+                    icon = LeakIcons.Check,
+                    contentDescription = "Current model",
+                    tint = LeakColors.RedText,
+                    size = 16.dp,
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = model.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (selected) LeakColors.RedText else LeakColors.Text,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = if (model.contextWindow > 0) {
+                            "${model.id} · ${formatContextWindow(model.contextWindow)} context"
+                        } else {
+                            model.id
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LeakColors.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (showFreeTag) FreeTag()
+                }
+            }
+        }
+        LeakIconButton(
+            icon = LeakIcons.Star,
+            contentDescription = if (favorite) "Remove favorite" else "Add favorite",
+            onClick = { onToggleFavorite(model.id) },
+            tint = if (favorite) LeakColors.Red else LeakColors.Muted,
+            iconSize = 18.dp,
+        )
+    }
+}
+
+@Composable
+private fun FreeTag() {
+    Text(
+        text = "Free",
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+        color = LeakColors.Success,
+        modifier = Modifier
+            .border(1.dp, LeakColors.Success.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+    )
+}
+
+@Composable
+private fun SlashPanel(
+    hazeState: HazeState?,
+    commands: List<SlashCommand>,
+    onCommand: (String) -> Unit,
+) {
+    val haptic = rememberTapHaptic()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassPanel(
+                hazeState = hazeState,
+                shape = RoundedCornerShape(LeakRadius),
+                cornerRadius = LeakRadius,
+            )
+            .heightIn(max = 288.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 4.dp),
+    ) {
+        SectionLabel(
+            text = "Commands",
+            modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp),
+        )
+        commands.forEach { command ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = LeakTapTarget)
+                    .clickable {
+                        haptic()
+                        onCommand(command.command)
+                    }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LeakIcon(
+                    icon = command.icon,
+                    contentDescription = null,
+                    tint = LeakColors.RedText,
+                    size = 16.dp,
+                )
+                Text(
+                    text = command.command,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = LeakColors.RedText,
+                )
+                Text(
+                    text = command.description,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LeakColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun JumpToLatest(
+    hazeState: HazeState?,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(LeakRadius)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .glassPanel(
+                hazeState = hazeState,
+                shape = shape,
+                cornerRadius = LeakRadius,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp)
+            .heightIn(min = LeakTapTarget),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        LeakIcon(
+            icon = LeakIcons.ArrowDown,
+            contentDescription = null,
+            tint = LeakColors.RedText,
+            size = 16.dp,
+        )
+        Text(
+            text = "Latest",
+            style = MaterialTheme.typography.labelLarge,
+            color = LeakColors.Text,
+        )
+    }
+}
+
+@Composable
+private fun OfflineBanner() {
+    val shape = RoundedCornerShape(LeakRadiusRow)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(LeakColors.SurfaceRaised)
+            .border(1.dp, LeakColors.Warning.copy(alpha = 0.5f), shape)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        LeakIcon(
+            icon = LeakIcons.WifiOff,
+            contentDescription = null,
+            tint = LeakColors.Warning,
+            size = 16.dp,
+        )
+        Text(
+            text = "Offline - your draft is kept. Sending will fail until you reconnect.",
+            style = MaterialTheme.typography.labelSmall,
+            color = LeakColors.Warning,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun EmptyChat(
+    form: ChatViewModel.ProviderForm,
+    busy: Boolean,
+    onStarter: (String) -> Unit,
+) {
+    val haptic = rememberTapHaptic()
+    val shape = RoundedCornerShape(LeakRadiusRow)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        LeakWordmark(size = 30.sp)
+        Text(
+            text = if (form.isFree) {
+                "${FreeModels.label(form.modelId)} · free, no key"
+            } else {
+                form.modelId
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = LeakColors.Muted,
+        )
+        Spacer(Modifier.height(4.dp))
+        STARTER_PROMPTS.forEach { prompt ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = LeakTapTarget)
+                    .clip(shape)
+                    .background(LeakColors.Surface)
+                    .glassBorder(cornerRadius = LeakRadiusRow)
+                    .clickable(enabled = !busy) {
+                        haptic()
+                        onStarter(prompt)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = prompt,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LeakColors.Text,
+                    modifier = Modifier.weight(1f),
+                )
+                LeakIcon(
+                    icon = LeakIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = LeakColors.Muted,
+                    size = 16.dp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserBubble(
+    item: ChatViewModel.Item,
+    onLongPress: () -> Unit,
+) {
+    val shape = RoundedCornerShape(LeakRadiusRow)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth(0.9f)
+                .height(IntrinsicSize.Min)
+                .clip(shape)
+                .background(LeakColors.UserSurface)
+                .glassBorder(cornerRadius = LeakRadiusRow)
+                .combinedClickable(onClick = {}, onLongClick = onLongPress),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(LeakColors.Red),
+            )
+            RichMessage(
+                text = item.text,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                wrapCode = false,
             )
         }
+    }
+}
+
+@Composable
+private fun AssistantReply(
+    item: ChatViewModel.Item,
+    wrapCode: Boolean,
+    showFooter: Boolean,
+    onLongPress: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = {}, onLongClick = onLongPress),
+    ) {
+        RichMessage(
+            text = item.text,
+            modifier = Modifier.fillMaxWidth(),
+            wrapCode = wrapCode,
+        )
+        if (showFooter && (item.model != null || item.durationMs != null)) {
+            Row(
+                modifier = Modifier.padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(LeakColors.Red, RoundedCornerShape(2.dp)),
+                )
+                item.model?.let { model ->
+                    Text(
+                        text = FreeModels.find(model)?.label ?: model,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LeakColors.Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                item.durationMs?.let { ms ->
+                    Text(
+                        text = formatDuration(ms),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LeakColors.Muted,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThinkingRow(
+    item: ChatViewModel.Item,
+    live: Boolean,
+    showLights: Boolean,
+) {
+    var expanded by remember(item.id) { mutableStateOf(false) }
+    val bodyVisible = expanded || live
+    val duration = item.durationMs?.let { formatDuration(it) }
+    val sizes = LocalLeakTextSizes.current
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = LeakTapTarget)
+                .clickable(enabled = item.text.isNotBlank()) { expanded = !expanded }
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            LeakIcon(
+                icon = if (bodyVisible) LeakIcons.ChevronDown else LeakIcons.ChevronRight,
+                contentDescription = if (bodyVisible) "Hide thinking" else "Show thinking",
+                tint = LeakColors.Muted,
+                size = 16.dp,
+            )
+            if (showLights && live) {
+                ThinkingLights(enabled = true)
+            }
+            Text(
+                text = "Thinking",
+                style = MaterialTheme.typography.labelLarge,
+                color = LeakColors.Muted,
+            )
+            if (duration != null) {
+                Text(
+                    text = duration,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LeakColors.Muted,
+                )
+            }
+        }
+        if (bodyVisible && item.text.isNotBlank()) {
+            Text(
+                text = item.text,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = LeakFontFamily,
+                    fontSize = sizes.meta,
+                ),
+                color = LeakColors.Muted,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 26.dp, end = 8.dp, bottom = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ErrorRow(
+    item: ChatViewModel.Item,
+    busy: Boolean,
+    onRetry: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        LeakIcon(
+            icon = LeakIcons.CircleX,
+            contentDescription = null,
+            tint = LeakColors.RedText,
+            size = 18.dp,
+        )
+        Text(
+            text = item.text,
+            style = MaterialTheme.typography.bodySmall,
+            color = LeakColors.RedText,
+            modifier = Modifier.weight(1f),
+        )
+        LeakButton(
+            text = "Retry",
+            onClick = onRetry,
+            enabled = !busy,
+            style = LeakButtonStyle.Ghost,
+            compact = true,
+        )
+    }
+}
+
+@Composable
+private fun SessionActionSheet(
+    hazeState: HazeState?,
+    session: ChatViewModel.SessionSummary,
+    pinned: Boolean,
+    isOpenTab: Boolean,
+    onDismiss: () -> Unit,
+    onPin: () -> Unit,
+    onRename: () -> Unit,
+    onShare: () -> Unit,
+    onCloseOthers: () -> Unit,
+    onClear: () -> Unit,
+    onDelete: () -> Unit,
+    onCloseTab: () -> Unit,
+) {
+    GlassSheet(
+        hazeState = hazeState,
+        onDismiss = onDismiss,
+        title = session.title.ifBlank { "New chat" },
+        icon = LeakIcons.Ellipsis,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp),
+        ) {
+            SheetAction(
+                icon = LeakIcons.Pin,
+                label = if (pinned) "Unpin from top" else "Pin to top",
+                onClick = onPin,
+            )
+            SheetAction(
+                icon = LeakIcons.Pencil,
+                label = "Rename",
+                onClick = onRename,
+            )
+            SheetAction(
+                icon = LeakIcons.Share2,
+                label = "Share transcript",
+                onClick = onShare,
+            )
+            SheetAction(
+                icon = LeakIcons.PanelLeft,
+                label = "Close other tabs",
+                onClick = onCloseOthers,
+            )
+            SheetAction(
+                icon = LeakIcons.RotateCcw,
+                label = "Clear chat",
+                tint = LeakColors.Warning,
+                onClick = onClear,
+            )
+            if (isOpenTab) {
+                SheetAction(
+                    icon = LeakIcons.X,
+                    label = "Close tab",
+                    onClick = onCloseTab,
+                )
+            }
+            SheetAction(
+                icon = LeakIcons.Trash2,
+                label = "Delete chat",
+                tint = LeakColors.RedText,
+                onClick = onDelete,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SheetAction(
+    icon: Int,
+    label: String,
+    onClick: () -> Unit,
+    tint: Color = LeakColors.Text,
+) {
+    val haptic = rememberTapHaptic()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = LeakTapTarget)
+            .clickable {
+                haptic()
+                onClick()
+            }
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        LeakIcon(
+            icon = icon,
+            contentDescription = null,
+            tint = tint,
+            size = 18.dp,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = tint,
+        )
+    }
+}
+
+@Composable
+private fun RenameDialog(
+    hazeState: HazeState?,
+    session: ChatViewModel.SessionSummary,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var text by remember(session.id) { mutableStateOf(session.title) }
+    LeakDialog(
+        hazeState = hazeState,
+        onDismiss = onDismiss,
+        title = "Rename chat",
+        icon = LeakIcons.Pencil,
+        actions = {
+            LeakButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                style = LeakButtonStyle.Ghost,
+                compact = true,
+            )
+            LeakButton(
+                text = "Save",
+                onClick = { onSave(text) },
+                enabled = text.isNotBlank(),
+                style = LeakButtonStyle.Primary,
+                compact = true,
+            )
+        },
+    ) {
+        LeakTextField(
+            value = text,
+            onValueChange = { if (it.length <= 80) text = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = "Chat name",
+            singleLine = true,
+        )
+    }
+}
+
+@Composable
+private fun MessageActionDialog(
+    hazeState: HazeState?,
+    item: ChatViewModel.Item,
+    onDismiss: () -> Unit,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+) {
+    LeakDialog(
+        hazeState = hazeState,
+        onDismiss = onDismiss,
+        title = "Message",
+        icon = LeakIcons.FileText,
+        actions = {
+            LeakButton(
+                text = "Close",
+                onClick = onDismiss,
+                style = LeakButtonStyle.Ghost,
+                compact = true,
+            )
+            LeakButton(
+                text = "Share",
+                onClick = onShare,
+                style = LeakButtonStyle.Secondary,
+                icon = LeakIcons.Share2,
+                compact = true,
+            )
+            LeakButton(
+                text = "Copy",
+                onClick = onCopy,
+                style = LeakButtonStyle.Primary,
+                icon = LeakIcons.Copy,
+                compact = true,
+            )
+        },
+    ) {
+        Text(
+            text = item.text.ifBlank { "(empty)" },
+            style = MaterialTheme.typography.bodySmall,
+            color = LeakColors.Muted,
+            maxLines = 8,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -1721,7 +2584,9 @@ private fun presetModel(modelId: String): ModelInfo? =
 
 private fun resolveModelBase(modelId: String, fallback: String): String {
     if (FreeModels.find(modelId) != null) return FreeModels.BASE_URL
-    val preset = OpenAiCompatAdapter.PRESETS.values.firstOrNull { (_, models) -> models.any { it.id == modelId } }
+    val preset = OpenAiCompatAdapter.PRESETS.values.firstOrNull { (_, models) ->
+        models.any { it.id == modelId }
+    }
     return preset?.first ?: fallback
 }
 
@@ -1729,6 +2594,58 @@ private fun formatContextWindow(tokens: Int): String = when {
     tokens >= 1_000_000 -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
     tokens >= 1_000 -> "${tokens / 1_000}k"
     else -> "$tokens"
+}
+
+private fun formatDuration(ms: Long): String = if (ms < 1000L) {
+    "$ms ms"
+} else {
+    String.format(Locale.US, "%.1fs", ms / 1000.0)
+}
+
+private fun dayLabel(timestamp: Long): String {
+    val day = Calendar.getInstance().apply {
+        timeInMillis = timestamp
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val today = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val diffDays = (today.timeInMillis - day.timeInMillis) / 86_400_000L
+    return when {
+        diffDays == 0L -> "Today"
+        diffDays == 1L -> "Yesterday"
+        today.get(Calendar.YEAR) == day.get(Calendar.YEAR) ->
+            SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(timestamp))
+        else -> SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(timestamp))
+    }
+}
+
+private fun sessionTimeLabel(timestamp: Long, now: Long): String {
+    val day = Calendar.getInstance().apply {
+        timeInMillis = timestamp
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val today = Calendar.getInstance().apply {
+        timeInMillis = now
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    return if (day.timeInMillis == today.timeInMillis) {
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp))
+    } else {
+        SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(timestamp))
+    }
 }
 
 @Composable
@@ -1763,45 +2680,4 @@ private fun rememberOnline(): Boolean {
         }
     }
     return online
-}
-
-private val STARTER_PROMPTS = listOf(
-    "Explain what this project does and where to start",
-    "Write a focused unit test for a Kotlin function",
-    "Help me debug a failing build step",
-    "Summarize our conversation so far",
-)
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun MessageBubble(
-    item: ChatViewModel.Item,
-    onLongPress: () -> Unit,
-) {
-    if (item.kind == ChatViewModel.Kind.USER) {
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.88f)
-                    .glassBorder(cornerRadius = LeakRadius, shine = false)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f), MaterialTheme.shapes.medium)
-                    .combinedClickable(onClick = {}, onLongClick = onLongPress)
-                    .padding(16.dp),
-            ) {
-                RichMessage(item.text)
-            }
-        }
-    } else {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .combinedClickable(onClick = {}, onLongClick = onLongPress)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-        ) {
-            RichMessage(item.text, modifier = Modifier.fillMaxWidth())
-        }
-    }
 }

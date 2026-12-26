@@ -1,32 +1,28 @@
 package dev.leakcode.ui.search
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,14 +30,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.leakcode.ui.chat.ChatViewModel
-import dev.leakcode.ui.theme.GlassTextField
-import dev.leakcode.ui.theme.LeakRadius
+import dev.leakcode.ui.theme.LeakButton
+import dev.leakcode.ui.theme.LeakButtonStyle
+import dev.leakcode.ui.theme.LeakColors
+import dev.leakcode.ui.theme.LeakIcon
+import dev.leakcode.ui.theme.LeakIconButton
+import dev.leakcode.ui.theme.LeakIcons
+import dev.leakcode.ui.theme.LeakRadiusRow
 import dev.leakcode.ui.theme.LeakTapTarget
+import dev.leakcode.ui.theme.LeakTextField
+import dev.leakcode.ui.theme.SectionLabel
+import dev.leakcode.ui.theme.glassBorder
+import dev.leakcode.ui.theme.leakBackdrop
+import dev.leakcode.ui.theme.rememberTapHaptic
 
 /**
  * Full-screen search across the live transcript and every saved conversation.
@@ -57,98 +63,127 @@ fun SearchScreen(
     onClose: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    val haptic = rememberTapHaptic()
 
     val results: List<ChatViewModel.SearchHit> = remember(query) {
         if (query.isBlank()) emptyList() else onSearch(query)
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-    ) {
+    Box(modifier = Modifier.fillMaxSize().leakBackdrop()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .systemBarsPadding(),
+                .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                IconButton(
+                LeakIconButton(
+                    icon = LeakIcons.ArrowLeft,
+                    contentDescription = "Back",
                     onClick = onClose,
-                    modifier = Modifier.size(LeakTapTarget),
-                ) {
-                    Icon(
-                        Icons.Default.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
-                GlassTextField(
+                    tint = LeakColors.Text,
+                )
+                LeakTextField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     placeholder = "Search conversations",
                     leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LeakIcon(
+                            icon = LeakIcons.Search,
+                            contentDescription = null,
+                            tint = LeakColors.Muted,
+                            size = 18.dp,
+                        )
                     },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            LeakIconButton(
+                                icon = LeakIcons.X,
+                                contentDescription = "Clear search",
                                 onClick = { query = "" },
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear search", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                                tint = LeakColors.Muted,
+                                iconSize = 16.dp,
+                            )
                         }
+                    } else {
+                        null
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(
                         onSearch = {
-                            if (query.isNotBlank()) onAddRecent(query)
+                            if (query.isNotBlank()) onAddRecent(query.trim())
                         },
                     ),
                 )
             }
 
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(LeakColors.Border),
+            )
+
             if (query.isBlank()) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = LeakTapTarget),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                "Recent searches",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onBackground,
+                            SectionLabel(
+                                text = "Recent searches",
                                 modifier = Modifier.weight(1f),
                             )
                             if (recentSearches.isNotEmpty()) {
-                                TextButton(
+                                LeakButton(
+                                    text = "Clear",
                                     onClick = onClearRecent,
-                                    modifier = Modifier.heightIn(min = LeakTapTarget),
-                                ) {
-                                    Text("Clear", color = MaterialTheme.colorScheme.primary)
-                                }
+                                    style = LeakButtonStyle.Ghost,
+                                    icon = LeakIcons.Trash2,
+                                    compact = true,
+                                )
                             }
                         }
                     }
                     if (recentSearches.isEmpty()) {
                         item {
-                            Text(
-                                "Type to search all saved conversations.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(LeakRadiusRow))
+                                    .background(LeakColors.Surface)
+                                    .glassBorder(cornerRadius = LeakRadiusRow)
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                LeakIcon(
+                                    icon = LeakIcons.Search,
+                                    contentDescription = null,
+                                    tint = LeakColors.Muted,
+                                    size = 18.dp,
+                                )
+                                Text(
+                                    text = "Type to search all saved conversations.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = LeakColors.Muted,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     } else {
                         items(recentSearches, key = { it }) { term ->
@@ -156,23 +191,37 @@ fun SearchScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = LeakTapTarget)
+                                    .clip(RoundedCornerShape(LeakRadiusRow))
+                                    .background(LeakColors.Surface)
+                                    .glassBorder(cornerRadius = LeakRadiusRow)
                                     .clickable {
+                                        haptic()
                                         query = term
                                         onAddRecent(term)
-                                    },
+                                    }
+                                    .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Icon(
-                                    Icons.Default.Search,
+                                LeakIcon(
+                                    icon = LeakIcons.Search,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
+                                    tint = LeakColors.Muted,
+                                    size = 16.dp,
                                 )
                                 Text(
-                                    term,
+                                    text = term,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = LeakColors.Text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                LeakIcon(
+                                    icon = LeakIcons.ChevronRight,
+                                    contentDescription = null,
+                                    tint = LeakColors.Muted,
+                                    size = 16.dp,
                                 )
                             }
                         }
@@ -181,15 +230,26 @@ fun SearchScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item {
-                        Text(
-                            if (results.isEmpty()) "No matches" else "${results.size} match${if (results.size == 1) "" else "es"}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        SectionLabel(
+                            text = if (results.isEmpty()) {
+                                "No matches"
+                            } else {
+                                "${results.size} match${if (results.size == 1) "" else "es"}"
+                            },
                         )
+                    }
+                    if (results.isEmpty()) {
+                        item {
+                            Text(
+                                text = "No saved conversation contains \"${query.trim()}\". Try a shorter phrase.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = LeakColors.Muted,
+                            )
+                        }
                     }
                     items(results, key = { "${it.sessionId}-${it.item.id}" }) { hit ->
                         val item = hit.item
@@ -199,29 +259,61 @@ fun SearchScreen(
                             ChatViewModel.Kind.THINKING -> "Thinking"
                             ChatViewModel.Kind.ERROR -> "Error"
                         }
+                        val shape = RoundedCornerShape(LeakRadiusRow)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(shape)
+                                .background(LeakColors.Surface)
+                                .glassBorder(cornerRadius = LeakRadiusRow)
                                 .clickable {
-                                    onAddRecent(query)
+                                    haptic()
+                                    onAddRecent(query.trim())
                                     onOpenSession(hit.sessionId)
                                     onClose()
                                 }
-                                .padding(vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(LeakColors.RedTint)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (item.kind == ChatViewModel.Kind.ERROR) {
+                                            LeakColors.RedText
+                                        } else {
+                                            LeakColors.Text
+                                        },
+                                    )
+                                }
+                                Text(
+                                    text = hit.sessionTitle.ifBlank { "New chat" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LeakColors.RedText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                LeakIcon(
+                                    icon = LeakIcons.ArrowRight,
+                                    contentDescription = null,
+                                    tint = LeakColors.Muted,
+                                    size = 14.dp,
+                                )
+                            }
                             Text(
-                                "$label · ${hit.sessionTitle}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                item.text,
+                                text = item.text,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = LeakColors.Text,
                                 maxLines = 4,
                                 overflow = TextOverflow.Ellipsis,
                             )
