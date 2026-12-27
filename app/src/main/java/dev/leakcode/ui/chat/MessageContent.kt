@@ -4,10 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +32,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,35 +100,111 @@ fun parseMessage(text: String): List<MessageSegment> {
     return result
 }
 
-private data class ProseBlock(val text: String, val heading: Int = 0)
+private sealed interface MdBlock {
+    data class Heading(val level: Int, val text: String) : MdBlock
+    data class Paragraph(val text: String) : MdBlock
+    data class ListBlock(val ordered: Boolean, val items: List<String>) : MdBlock
+    data class Quote(val text: String) : MdBlock
+    data class Table(val header: List<String>, val rows: List<List<String>>) : MdBlock
+}
 
-private fun parseProseBlocks(text: String): List<ProseBlock> {
-    val blocks = mutableListOf<ProseBlock>()
+private val BULLET_RE = Regex("^\\s*[-*+]\\s+")
+private val ORDERED_RE = Regex("^\\s*\\d+[.)]\\s+")
+
+private fun splitTableRow(line: String): List<String> {
+    var s = line.trim()
+    if (s.startsWith("|")) s = s.removePrefix("|")
+    if (s.endsWith("|")) s = s.removeSuffix("|")
+    return s.split('|').map { it.trim() }
+}
+
+private fun isTableSeparator(line: String): Boolean {
+    val cells = splitTableRow(line)
+    return cells.isNotEmpty() && cells.all { cell ->
+        cell.isNotEmpty() && cell.any { it == '-' } &&
+            cell.all { it == '-' || it == ':' || it == ' ' }
+    }
+}
+
+/** Parses compact markdown: headings, lists, quotes, pipe tables and paragraphs. */
+private fun parseProseBlocks(text: String): List<MdBlock> {
+    val lines = text.split('\n')
+    val blocks = mutableListOf<MdBlock>()
     val paragraph = mutableListOf<String>()
     fun flush() {
         if (paragraph.isNotEmpty()) {
             val body = paragraph.joinToString("\n").trimEnd()
-            if (body.isNotBlank()) blocks += ProseBlock(body)
+            if (body.isNotBlank()) blocks += MdBlock.Paragraph(body)
             paragraph.clear()
         }
     }
-    for (line in text.split('\n')) {
+    var i = 0
+    while (i < lines.size) {
+        val line = lines[i]
         val trimmed = line.trimStart()
         val hashes = trimmed.takeWhile { it == '#' }.length
-        if (hashes in 1..4 && trimmed.length > hashes && trimmed[hashes] == ' ') {
-            flush()
-            blocks += ProseBlock(trimmed.substring(hashes + 1).trim(), hashes)
-        } else if (line.isBlank()) {
-            flush()
-        } else {
-            paragraph += line.trimEnd()
+        when {
+            hashes in 1..4 && trimmed.length > hashes && trimmed[hashes] == ' ' -> {
+                flush()
+                blocks += MdBlock.Heading(hashes, trimmed.substring(hashes + 1).trim())
+                i++
+            }
+            line.isBlank() -> {
+                flush()
+                i++
+            }
+            trimmed.startsWith("|") && i + 1 < lines.size && isTableSeparator(lines[i + 1]) -> {
+                flush()
+                val header = splitTableRow(trimmed)
+                i += 2
+                val rows = mutableListOf<List<String>>()
+                while (i < lines.size && lines[i].trim().startsWith("|")) {
+                    rows += splitTableRow(lines[i])
+                    i++
+                }
+                blocks += MdBlock.Table(header, rows)
+            }
+            BULLET_RE.containsMatchIn(line) -> {
+                flush()
+                val items = mutableListOf<String>()
+                while (i < lines.size && BULLET_RE.containsMatchIn(lines[i])) {
+                    items += lines[i].replaceFirst(BULLET_RE, "")
+                    i++
+                }
+                blocks += MdBlock.ListBlock(false, items)
+            }
+            ORDERED_RE.containsMatchIn(line) -> {
+                flush()
+                val items = mutableListOf<String>()
+                while (i < lines.size && ORDERED_RE.containsMatchIn(lines[i])) {
+                    items += lines[i].replaceFirst(ORDERED_RE, "")
+                    i++
+                }
+                blocks += MdBlock.ListBlock(true, items)
+            }
+            trimmed.startsWith(">") -> {
+                flush()
+                val quote = mutableListOf<String>()
+                while (i < lines.size && lines[i].trimStart().startsWith(">")) {
+                    quote += lines[i].trimStart().removePrefix(">").trimStart()
+                    i++
+                }
+                blocks += MdBlock.Quote(quote.joinToString("\n"))
+            }
+            trimmed.startsWith("```") -> {
+                i++
+            }
+            else -> {
+                paragraph += line.trimEnd()
+                i++
+            }
         }
     }
     flush()
     return blocks
 }
 
-/** Inline markdown: **bold**, `code` and [links](url) rendered as label text. */
+/** Inline markdown: **bold**, *italic*, `code` and [links](url) in underlined red. */
 private fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString {
     var i = 0
     while (i < text.length) {
@@ -162,7 +243,12 @@ private fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString
                 if (close > i && close + 1 < text.length && text[close + 1] == '(') {
                     val end = text.indexOf(')', close + 2)
                     if (end > close) {
-                        withStyle(SpanStyle(color = LeakColors.RedText)) {
+                        withStyle(
+                            SpanStyle(
+                                color = LeakColors.RedText,
+                                textDecoration = TextDecoration.Underline,
+                            ),
+                        ) {
                             append(text.substring(i + 1, close))
                         }
                         i = end + 1
@@ -170,6 +256,18 @@ private fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString
                         append(text[i])
                         i++
                     }
+                } else {
+                    append(text[i])
+                    i++
+                }
+            }
+            text[i] == '*' && i + 1 < text.length && !text[i + 1].isWhitespace() -> {
+                val end = text.indexOf('*', i + 1)
+                if (end > i + 1 && !text[end - 1].isWhitespace()) {
+                    withStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) {
+                        append(text.substring(i + 1, end))
+                    }
+                    i = end + 1
                 } else {
                     append(text[i])
                     i++
@@ -220,22 +318,160 @@ fun RichMessage(
 @Composable
 private fun ProseText(text: String, sizes: LeakTextSizes) {
     val blocks = remember(text) { parseProseBlocks(text) }
+    val lineHeight = (sizes.body.value * 1.5f).sp
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         blocks.forEach { block ->
-            val baseSize = when (block.heading) {
-                1 -> (sizes.body.value + 4).sp
-                2 -> (sizes.body.value + 2).sp
-                3 -> (sizes.body.value + 1).sp
-                else -> sizes.body
+            when (block) {
+                is MdBlock.Heading -> {
+                    val headingSize = when (block.level) {
+                        1 -> (sizes.body.value + 4).sp
+                        2 -> (sizes.body.value + 2).sp
+                        3 -> (sizes.body.value + 1).sp
+                        else -> sizes.body
+                    }
+                    Text(
+                        text = block.text,
+                        color = LeakColors.Text,
+                        fontFamily = LeakFontFamily,
+                        fontSize = headingSize,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = (headingSize.value * 1.35f).sp,
+                    )
+                }
+                is MdBlock.Paragraph -> Text(
+                    text = inlineMarkdown(block.text),
+                    color = LeakColors.Text,
+                    fontFamily = LeakFontFamily,
+                    fontSize = sizes.body,
+                    lineHeight = lineHeight,
+                )
+                is MdBlock.ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    block.items.forEachIndexed { index, item ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (block.ordered) "${index + 1}." else "-",
+                                color = LeakColors.RedText,
+                                fontFamily = LeakFontFamily,
+                                fontSize = sizes.body,
+                                lineHeight = lineHeight,
+                                modifier = Modifier.width(24.dp),
+                            )
+                            Text(
+                                text = inlineMarkdown(item),
+                                color = LeakColors.Text,
+                                fontFamily = LeakFontFamily,
+                                fontSize = sizes.body,
+                                lineHeight = lineHeight,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+                is MdBlock.Quote -> Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .background(LeakColors.Red, RoundedCornerShape(2.dp)),
+                    )
+                    Text(
+                        text = inlineMarkdown(block.text),
+                        color = LeakColors.Muted,
+                        fontFamily = LeakFontFamily,
+                        fontSize = sizes.body,
+                        lineHeight = lineHeight,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                is MdBlock.Table -> MarkdownTable(block, sizes)
             }
-            val weight = if (block.heading > 0) FontWeight.Bold else FontWeight.Normal
+        }
+    }
+}
+
+@Composable
+private fun MarkdownTable(table: MdBlock.Table, sizes: LeakTextSizes) {
+    val columns = maxOf(table.header.size, table.rows.maxOfOrNull { it.size } ?: 0)
+    if (columns == 0) return
+    val colWidths = (0 until columns).map { col ->
+        val longest = maxOf(
+            table.header.getOrNull(col)?.length ?: 0,
+            table.rows.maxOfOrNull { it.getOrNull(col)?.length ?: 0 } ?: 0,
+        )
+        (longest * 8 + 24).coerceIn(88, 240).dp
+    }
+    val lineHeight = (sizes.body.value * 1.45f).sp
+    val shape = RoundedCornerShape(LeakRadiusRow)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+    ) {
+        Column(
+            modifier = Modifier
+                .clip(shape)
+                .border(1.dp, LeakColors.Border, shape)
+                .background(LeakColors.Surface),
+        ) {
+            TableRow(
+                cells = (0 until columns).map { table.header.getOrElse(it) { "" } },
+                widths = colWidths,
+                header = true,
+                sizes = sizes,
+                lineHeight = lineHeight,
+            )
+            table.rows.forEach { row ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(LeakColors.Border),
+                )
+                TableRow(
+                    cells = (0 until columns).map { row.getOrElse(it) { "" } },
+                    widths = colWidths,
+                    header = false,
+                    sizes = sizes,
+                    lineHeight = lineHeight,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TableRow(
+    cells: List<String>,
+    widths: List<androidx.compose.ui.unit.Dp>,
+    header: Boolean,
+    sizes: LeakTextSizes,
+    lineHeight: androidx.compose.ui.unit.TextUnit,
+) {
+    Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+        cells.forEachIndexed { index, cell ->
+            if (index > 0) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(LeakColors.Border),
+                )
+            }
             Text(
-                text = if (block.heading > 0) block.text else inlineMarkdown(block.text),
-                color = LeakColors.Text,
+                text = if (header) cell else inlineMarkdown(cell),
+                color = if (header) LeakColors.RedText else LeakColors.Text,
                 fontFamily = LeakFontFamily,
-                fontSize = baseSize,
-                fontWeight = weight,
-                lineHeight = (baseSize.value * 1.5f).sp,
+                fontSize = sizes.meta,
+                fontWeight = if (header) FontWeight.Bold else FontWeight.Normal,
+                lineHeight = lineHeight,
+                modifier = Modifier
+                    .width(widths.getOrElse(index) { 120.dp })
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
             )
         }
     }

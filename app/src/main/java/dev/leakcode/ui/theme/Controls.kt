@@ -323,12 +323,12 @@ fun LeakIconButton(
     }
 }
 
-/** Small uppercase section label used inside sheets and settings pages. */
+/** Small muted section label used inside sheets and settings pages. */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
-        text = text.uppercase(),
-        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
         fontWeight = FontWeight.Bold,
         color = LeakColors.Muted,
         modifier = modifier,
@@ -345,8 +345,8 @@ fun LeakDialog(
     onDismiss: () -> Unit,
     title: String,
     icon: Int? = null,
-    content: @Composable ColumnScope.() -> Unit,
     actions: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     val panelShape = RoundedCornerShape(LeakRadius)
     val swallow = remember { MutableInteractionSource() }

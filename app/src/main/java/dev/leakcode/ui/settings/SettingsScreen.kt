@@ -1209,7 +1209,7 @@ private fun ProviderRow(
             )
             if (primary) {
                 Text(
-                    text = "PRIMARY",
+                    text = "Primary",
                     style = MaterialTheme.typography.labelSmall,
                     color = LeakColors.RedText,
                     fontWeight = FontWeight.Bold,
