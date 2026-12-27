@@ -281,6 +281,7 @@ fun SettingsScreen(
                             modelEntriesCount = modelEntries.size,
                             webUi = webUi,
                             connection = connection,
+                            unlimited = unlimited,
                             version = version,
                             onOpen = { page = it },
                         )
@@ -456,6 +457,7 @@ private fun RootPage(
     modelEntriesCount: Int,
     webUi: WebUiState,
     connection: ChatViewModel.ConnectionStatus,
+    unlimited: ChatViewModel.UnlimitedSettings,
     version: String,
     onOpen: (SettingsPage) -> Unit,
 ) {
@@ -512,7 +514,7 @@ private fun RootPage(
     )
     NavRow(
         label = "LeakCode Access",
-        summary = "Local · unlocked",
+        summary = if (unlimited.master) "Local · on" else "Local · off",
         onClick = { onOpen(SettingsPage.Access) },
     )
     NavRow(
@@ -962,7 +964,7 @@ private fun AccessPage(
     onClearLockout: () -> Unit,
     onRotateNow: () -> Unit,
 ) {
-    StatusLine("Access", "Local · unlocked on this device")
+    StatusLine("Access", if (unlimited.master) "Local · on" else "Local · off")
     StatusLine("Account or payment", "None required")
     StatusLine("Guard", "${guard.strikes} strikes · ${guard.repairs} repairs · ${guard.lastDecision}")
     SettingsDivider()

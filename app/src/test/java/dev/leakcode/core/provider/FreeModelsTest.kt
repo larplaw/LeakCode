@@ -9,23 +9,32 @@ import kotlin.test.assertTrue
 class FreeModelsTest {
 
     @Test fun `catalog is populated with unique ids and positive windows`() {
-        assertTrue(FreeModels.all.size >= 50, "expected the full built-in free catalog")
+        assertTrue(FreeModels.all.size >= 8, "expected the live built-in free catalog")
         assertEquals(FreeModels.all.size, FreeModels.all.map { it.id }.toSet().size)
         assertTrue(FreeModels.all.all { it.id.isNotBlank() && it.label.isNotBlank() && it.contextWindow > 0 })
         assertTrue(FreeModels.all.any { it.id == FreeModels.DEFAULT_MODEL })
+        assertTrue(FreeModels.all.any { it.id == "jev-1.13-free" })
     }
 
     @Test fun `default model and windows resolve from the catalog`() {
         assertEquals("deepseek-v4.1-flash-free", FreeModels.DEFAULT_MODEL)
         assertEquals(200_000, FreeModels.contextWindow("deepseek-v4.1-flash-free"))
         assertEquals(1_048_576, FreeModels.contextWindow("muse-ember-1.1-free"))
-        assertEquals(4_194_304, FreeModels.contextWindow("subq-savant-1.4-free"))
+        assertEquals(64_000, FreeModels.contextWindow("jev-1.13-free"))
+        assertEquals(262_144, FreeModels.contextWindow("flint-v1.1-free"))
         assertNotNull(FreeModels.find("big-pickle"))
         assertNull(FreeModels.find("definitely-not-a-model"))
     }
 
     @Test fun `retired ids forward to the default free model`() {
-        for (old in listOf("glm-5.3-flash-free", "crouton-alpha-free", "minimax-m3.1-flash-free")) {
+        for (old in listOf(
+            "glm-5.3-flash-free",
+            "crouton-alpha-free",
+            "minimax-m3.1-flash-free",
+            "subq-savant-1.4-free",
+            "qwen4-max-free",
+            "grok-code",
+        )) {
             assertEquals(FreeModels.DEFAULT_MODEL, FreeModels.canonical(old))
             assertEquals(FreeModels.DEFAULT_MODEL, FreeModels.find(old)?.id)
             assertEquals(FreeModels.contextWindow(FreeModels.DEFAULT_MODEL), FreeModels.contextWindow(old))

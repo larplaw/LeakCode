@@ -392,10 +392,10 @@ Each adapter owns its `classify` override (via the shared `Classifier`) — prov
 | Surface | Contents |
 |---|---|
 | **Chat** | streaming transcript with thinking/rendering, status/hold line, latency/online chips, Stop button while busy, rotate action, model sheet |
-| **Model sheet** | searchable Free catalog (56 keyless models), favorites, BYOK preset groups, custom model id; picks promote matching provider profiles or demote the previous primary to failover |
+| **Model sheet** | searchable Free catalog (10 live keyless models, retired ids forwarded to the default), favorites, recent (last 5), BYOK preset groups, custom model id; picks promote matching provider profiles or demote the previous primary to failover |
 | **Sessions drawer** | saved session list with title/time/current marker, New chat, select, per-session Delete, Clear current chat |
 | **Search** | full-screen live search across the active transcript and every saved session; tapping a hit opens that session |
-| **Settings** | Display (AMOLED black, UI scale 0.85x-1.20x), LeakCode Access status and recovery switches, models & provider card with ordered failover list, connection & recovery (companion first, Termux fallback, WARP consent, Shizuku Protect), setup QR share/scan, local WebUI start/stop/token, About with update check and attribution |
+| **Settings** | Flat section pages: Preferences (layout, tab position, Enter key, thinking/footer, auto-continue, haptics), Appearance (font size 12-16, glass effect, AMOLED black, UI scale 0.85x-1.20x, wrap code, effects), Providers, Models, Commands, Setup QR, Local WebUI, Performance, LeakCode Access, Engine & recovery (optional lane pairing, companion first, Termux fallback, WARP consent, Shizuku Protect), About with update check and attribution |
 | **Local WebUI** | Loopback-only `127.0.0.1:41990` dashboard; token gate on every API call, active transcript and sessions, send/new/select, rotate, clear lockout, refresh; strict CSP, no keys |
 | **About/Credits** | app authors, MIT attribution (`opencode-infinite`: jeko, Richard-NDC, S1lent), "UX inspired by ZappCode (@urzappy)", keyless Free note, GitHub release update check |
 
@@ -469,7 +469,7 @@ Palette: `#E8112D` (brand red), `#FFFFFF`, `#000000`.
    only the lane UID(s).
 
 2. **Model selection — built-in keyless Free catalog + curated BYOK presets + free-text override.**
-   Built-in Free models (56 zero-cost OpenCode inference models, default
+   Built-in Free models (10 zero-cost OpenCode inference models from the live catalog, default
    `deepseek-v4.1-flash-free`) need no API key and never receive an auth header.
    BYOK presets ship curated model lists with window sizes; the model sheet and
    provider dialog also accept any custom model id, using a conservative 128k

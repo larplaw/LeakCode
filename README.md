@@ -18,11 +18,11 @@ own keys to any OpenAI-compatible provider.
 
 **[Download the latest release APK](https://github.com/larplaw/LeakCode/releases/latest)**
 
-The current release is **v2.0.2**, a signed release APK for Android 8.0+ (API 26+).
+The current release is **v2.1.0**, a signed release APK for Android 8.0+ (API 26+).
 You can also browse the [Releases](https://github.com/larplaw/LeakCode/releases)
 page for release notes and assets.
 
-1. Download `LeakCode-v2.0.2.apk`.
+1. Download `LeakCode-v2.1.0.apk`.
 2. Allow installs from unknown apps for your browser or file manager.
 3. Install it on your Android device. Package name: `dev.leakcode`.
 
@@ -40,7 +40,7 @@ key, uninstall it first. Release builds use the LeakCode release key.
 
 | Area | State |
 |---|---|
-| Built-in Free models | 56 keyless models from OpenCode's `opencode.ai/inference/openai/v1` catalog; default `deepseek-v4.1-flash-free`; no `Authorization` header is sent; handles SSE and non-stream JSON replies |
+| Built-in Free models | 10 live keyless models from OpenCode's `opencode.ai/inference/openai/v1` catalog; default `deepseek-v4.1-flash-free`; no `Authorization` header is sent; handles SSE and non-stream JSON replies; retired model ids forward to the default |
 | BYOK and custom providers | OpenRouter, Groq, DeepSeek, Cerebras, Together presets plus any custom OpenAI-compatible base URL/model; keys are optional for local servers; keys stay in Keystore-backed encrypted preferences |
 | Streaming chat and recovery | SSE streaming, finish-reason detection, two-stage proof, classified walls (Clock, Size, Down, Unauthorized, Policy, Fatal), hold and resume, failover across the ordered provider list |
 | LeakCode Access | Local access is always on: auto-continue on `finish_reason=length` (up to 4 times), auto-resume after a wall, rotate on usage limits, fresh WARP first, Shield, and live guard counters (strikes, repairs, last decision). No account, no subscription, no payment |
@@ -56,7 +56,7 @@ key, uninstall it first. Release builds use the LeakCode release key.
 | Stop and cancel | The send button becomes Stop during a reply and cancels the OkHttp call, keeping partial text |
 | Sessions | Auto-save to app-private `files/conversations.json` (newest 50, atomic replace); drawer lists chats with New chat, Clear current chat, and Delete; search spans every saved session |
 | Multi-provider management | Settings lists providers in failover order with Add, Edit, Up, Down, Make primary, and Remove; the model picker promotes a matching profile and preserves its key |
-| Interface | Black glass, brand red and white, red L branding, gentle seasonal effects with a Performance mode fallback |
+| Interface | Red on near-black monospace theme with bundled JetBrains Mono, Lucide line icons, sessions tabs and drawer, slash commands, model picker with favorites and recent, flat settings pages, Haze glass panels (20dp blur, 65% tint, hairline borders) with a solid fallback and a Glass effect switch in Appearance, gentle seasonal effects with a Performance mode fallback |
 
 ### Using LeakCode
 
@@ -76,28 +76,40 @@ key, uninstall it first. Release builds use the LeakCode release key.
 - **Model picker:** tap the model row to search and switch between the Free
   catalog, favorites, BYOK preset catalogs, and a custom model id for the current
   endpoint.
-- **Providers:** Settings > Models & provider > *Primary provider settings* edits
-  the primary endpoint, model, and key. *Add provider* appends a failover
-  profile. Row actions reorder or remove it; at least one provider is always
-  kept. The primary serves new turns. A Down wall fails over down the list.
-- **Sessions:** open the navigation drawer for saved chats, *New chat*, *Clear
-  current chat*, and per-session Delete. The search action in the top bar
-  searches the active transcript and all saved sessions.
+- **Providers:** Settings > Providers lists providers in failover order with the
+  primary tag. Add provider appends a failover profile; edit changes name,
+  endpoint, model, and key with inline validation and a masked API key. Row
+  actions reorder or remove it; at least one provider is always kept. The
+  primary serves new turns. A Down wall fails over down the list.
+- **Sessions and tabs:** the top strip holds the sessions button, one tab per
+  open session, and + for a new chat. Closing a tab only closes the tab and
+  offers Undo; sessions stay saved until you delete them. Open tabs, their
+  order, and the active tab survive restart. Open the drawer for search,
+  Pinned / Today / Yesterday / date groups, New chat, Clear, Delete, Rename,
+  Pin and Share. Settings and the version number sit at the bottom of the
+  drawer. Sidebar layout in Preferences hides the tab strip.
+- **Interface:** Settings > Preferences covers layout, tab position, Enter key,
+  thinking, model footer, auto-continue, and haptics. Appearance covers font
+  size 12-16, Glass effect, AMOLED black, UI scale, wrap code, reduce motion,
+  and holiday effects. Long-press a message for Copy or Share. Type `/` in the
+  composer for the filtered command list (`/new`, `/sessions`, `/models`,
+  `/providers`, `/settings`, `/share`, `/clear`).
 - **Stop:** while a reply is streaming, the send button becomes Stop and aborts
   the request.
-- **LeakCode Access:** Settings > LeakCode Access shows local access status,
+- **LeakCode Access:** Settings > LeakCode Access shows the local access state,
   guard strikes/repairs, and the recovery switches: auto-continue, auto-resume,
   rotation on usage limits, fresh WARP first, Shield, and the egress mode
   (`warp`, `custom`, `tor`, `clean`). Custom mode takes a `host:port` proxy and
   SOCKS5 or HTTP type. Clearing lockout also cancels pending auto-resume and
   auto-continue jobs.
-- **Lane pairing:** Settings > Connection & recovery has Install lane companion,
+- **Lane pairing:** Settings > Engine & recovery has Install lane companion,
   Allow WARP VPN, Start / restart lane, plus the Termux fallback actions
   (Install Termux, Allow relay, Enable external apps) and Shizuku Protect.
-  Uninstall any other Termux before installing the fallback because it uses the
-  `com.termux` package. If the lane or pairing drops later, chat keeps working
-  directly and the lane can be restarted here or finished during a later
-  session. Shizuku Protect is optional here and remains a manual action.
+  Pairing is optional and only needed for exit rotation. Uninstall any other
+  Termux before installing the fallback because it uses the `com.termux`
+  package. If the lane or pairing drops later, chat keeps working directly and
+  the lane can be restarted here or finished during a later session. Shizuku
+  Protect is optional here and remains a manual action.
 - **Setup QR:** Settings > Setup QR shares the current provider setup as a QR
   image or opens the camera scanner to import one. Imported providers have no
   keys; add keys locally if a provider needs one. Keys are never put in a QR
@@ -124,8 +136,7 @@ These are not claimed as working:
 - **Tool execution, a hosted agent server, or a bundled local engine.** Chat
   sends conversations directly to the selected provider.
 - **Steer or queue during a turn.** Chat is single-flight.
-- **Separate Providers screen or live breaker inspector.** Provider management
-  lives in Settings.
+- **Live breaker inspector.** Provider management lives in Settings > Providers.
 - **Bundled Shizuku.** Protect requires the Shizuku app and its server running;
   LeakCode only binds the user service after you grant permission.
 - **Automatic APK download or installation.** The update checker only reports
@@ -215,8 +226,8 @@ app/src/main/java/dev/leakcode/
   ui/chat/ChatViewModel.kt     wiring: profiles, runner, sessions, WebUI hub, guard
   ui/chat/ProviderDialog.kt    provider add/edit dialog
   ui/search/SearchScreen.kt    cross-session search
-  ui/settings/SettingsScreen.kt settings, display, Access, QR, WebUI, updates
-  ui/theme/                    black-glass theme, icons, glass text fields
+  ui/settings/SettingsScreen.kt flat settings pages (Preferences, Appearance, Providers, Models, Commands, QR, WebUI, Performance, Access, Engine, About)
+  ui/theme/                    theme tokens, Haze glass panels, controls, icons, glass text fields
   ui/effects/                  seasonal effects and performance gating
   core/recovery/               RecoveryEngine, Classifier, HealthPool, Breaker, Wall, WallCore, LockoutStore
   core/rotator/                Rotator, ProxyRotator, LaneRotator, BurnedSet, TraceParser, ProxyFeed

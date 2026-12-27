@@ -420,6 +420,8 @@ private fun MarkdownTable(table: MdBlock.Table, sizes: LeakTextSizes) {
     }
     val lineHeight = (sizes.body.value * 1.45f).sp
     val shape = RoundedCornerShape(LeakRadiusRow)
+    val dividerWidth = (columns - 1).coerceAtLeast(0).dp
+    val tableWidth = colWidths.fold(0.dp) { acc, width -> acc + width } + dividerWidth
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -427,6 +429,7 @@ private fun MarkdownTable(table: MdBlock.Table, sizes: LeakTextSizes) {
     ) {
         Column(
             modifier = Modifier
+                .width(tableWidth)
                 .clip(shape)
                 .border(1.dp, LeakColors.Border, shape)
                 .background(LeakColors.Surface),
