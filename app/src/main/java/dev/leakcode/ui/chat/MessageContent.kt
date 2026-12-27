@@ -29,10 +29,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -243,13 +246,25 @@ private fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString
                 if (close > i && close + 1 < text.length && text[close + 1] == '(') {
                     val end = text.indexOf(')', close + 2)
                     if (end > close) {
-                        withStyle(
-                            SpanStyle(
-                                color = LeakColors.RedText,
-                                textDecoration = TextDecoration.Underline,
-                            ),
-                        ) {
-                            append(text.substring(i + 1, close))
+                        val label = text.substring(i + 1, close).ifBlank {
+                            text.substring(close + 2, end).trim()
+                        }
+                        val url = text.substring(close + 2, end).trim()
+                        val linkStyle = SpanStyle(
+                            color = LeakColors.RedText,
+                            textDecoration = TextDecoration.Underline,
+                        )
+                        if (url.startsWith("http://") || url.startsWith("https://")) {
+                            withLink(
+                                LinkAnnotation.Url(
+                                    url = url,
+                                    styles = TextLinkStyles(style = linkStyle),
+                                ),
+                            ) {
+                                append(label)
+                            }
+                        } else {
+                            withStyle(linkStyle) { append(label) }
                         }
                         i = end + 1
                     } else {

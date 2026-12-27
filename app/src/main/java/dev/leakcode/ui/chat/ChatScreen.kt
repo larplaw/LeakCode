@@ -125,7 +125,7 @@ import dev.leakcode.core.provider.FreeModels
 import dev.leakcode.core.provider.ModelInfo
 import dev.leakcode.core.provider.OpenAiCompatAdapter
 import dev.leakcode.core.provider.ProviderProfile
-import dev.leakcode.core.provider.Role
+import dev.leakcode.core.provider.Role as ChatRole
 import dev.leakcode.core.qr.QrSharing
 import dev.leakcode.ui.EngineSetupScreen
 import dev.leakcode.ui.EngineSplashScreen
@@ -551,7 +551,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                 }
                 .map {
                     ChatMessage(
-                        role = if (it.kind == ChatViewModel.Kind.USER) Role.USER else Role.ASSISTANT,
+                        role = if (it.kind == ChatViewModel.Kind.USER) ChatRole.USER else ChatRole.ASSISTANT,
                         content = it.text,
                     )
                 },
@@ -982,7 +982,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                                 keyboardActions = KeyboardActions(
                                     onSend = {
                                         if (slashMatches.isNotEmpty()) {
-                                            val chosen = slashMatches[slashIndex.coerceIn(0, slashMatches.indices)]
+                                            val chosen = slashMatches[slashIndex.coerceIn(0, slashMatches.lastIndex)]
                                             runCommand(chosen.command)
                                         } else {
                                             submitInput()

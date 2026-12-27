@@ -107,7 +107,7 @@
     letter-spacing: -.01em;
     white-space: nowrap;
   }
-  .brand-red { color: var(--red-text); }
+  .brand-red { color: var(--red); }
   .dot {
     width: 8px;
     height: 8px;
@@ -1258,6 +1258,7 @@
       tabsEl.appendChild(none);
       return;
     }
+    var activeTab = null;
     sessions.forEach(function (sess) {
       var b = document.createElement('button');
       b.type = 'button';
@@ -1265,7 +1266,10 @@
       b.title = sess.title || 'New chat';
       b.setAttribute('role', 'tab');
       b.setAttribute('aria-selected', sess.active ? 'true' : 'false');
-      if (sess.active) b.setAttribute('aria-current', 'true');
+      if (sess.active) {
+        b.setAttribute('aria-current', 'true');
+        activeTab = b;
+      }
       if (sess.active && s.busy) {
         var sp = document.createElement('span');
         sp.className = 'tab-spin';
@@ -1282,6 +1286,17 @@
       });
       tabsEl.appendChild(b);
     });
+    if (activeTab) {
+      try {
+        activeTab.scrollIntoView({
+          block: 'nearest',
+          inline: 'nearest',
+          behavior: reduceMotion ? 'auto' : 'smooth'
+        });
+      } catch (err) {
+        tabsEl.scrollLeft = Math.max(0, activeTab.offsetLeft - tabsEl.clientWidth / 2);
+      }
+    }
   }
 
   function renderStats(s) {
