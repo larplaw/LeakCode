@@ -1,6 +1,8 @@
 package dev.leakcode.ui.theme
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -27,8 +30,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,7 +47,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -114,6 +118,7 @@ fun LeakTextField(
     supportingText: String? = null,
     textStyle: TextStyle? = null,
     containerColor: Color = LeakColors.SurfaceRaised,
+    focusRequester: FocusRequester? = null,
     onPreviewKeyEvent: ((KeyEvent) -> Boolean)? = null,
 ) {
     val sizes = LocalLeakTextSizes.current
@@ -170,6 +175,7 @@ fun LeakTextField(
                     onValueChange = onValueChange,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                         .onFocusChanged { focused = it.isFocused }
                         .then(
                             onPreviewKeyEvent?.let { handler -> Modifier.onPreviewKeyEvent(handler) } ?: Modifier,
@@ -207,23 +213,43 @@ fun LeakSwitch(
     enabled: Boolean = true,
 ) {
     val haptic = rememberTapHaptic()
-    Switch(
-        checked = checked,
-        onCheckedChange = {
-            haptic()
-            onCheckedChange(it)
-        },
-        modifier = modifier,
-        enabled = enabled,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = LeakColors.White,
-            checkedTrackColor = LeakColors.Red,
-            checkedBorderColor = LeakColors.Red,
-            uncheckedThumbColor = LeakColors.Muted,
-            uncheckedTrackColor = LeakColors.SurfaceRaised,
-            uncheckedBorderColor = LeakColors.Border,
-        ),
+    val reduce = LocalReduceMotion.current
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 19.dp else 3.dp,
+        animationSpec = tween(durationMillis = if (reduce) 0 else 120),
+        label = "leakSwitchThumb",
     )
+    val trackShape = RoundedCornerShape(6.dp)
+    val thumbShape = RoundedCornerShape(3.dp)
+    Box(
+        modifier = modifier
+            .size(LeakTapTarget)
+            .alpha(if (enabled) 1f else 0.45f)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = {
+                    haptic()
+                    onCheckedChange(it)
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 40.dp, height = 24.dp)
+                .background(if (checked) LeakColors.Red else LeakColors.SurfaceRaised, trackShape)
+                .border(1.dp, if (checked) LeakColors.Red else LeakColors.Border, trackShape),
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(start = thumbOffset, top = 3.dp)
+                    .size(16.dp)
+                    .background(if (checked) LeakColors.White else LeakColors.Muted, thumbShape),
+            )
+        }
+    }
 }
 
 enum class LeakButtonStyle { Primary, Secondary, Ghost, Danger }

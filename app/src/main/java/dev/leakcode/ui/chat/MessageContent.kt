@@ -462,8 +462,9 @@ private fun TableRow(
                         .background(LeakColors.Border),
                 )
             }
+            val rendered = if (header) AnnotatedString(cell) else inlineMarkdown(cell)
             Text(
-                text = if (header) cell else inlineMarkdown(cell),
+                text = rendered,
                 color = if (header) LeakColors.RedText else LeakColors.Text,
                 fontFamily = LeakFontFamily,
                 fontSize = sizes.meta,

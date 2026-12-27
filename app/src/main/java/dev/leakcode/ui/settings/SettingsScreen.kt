@@ -2,6 +2,7 @@
 
 package dev.leakcode.ui.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,7 +10,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,7 +64,6 @@ import dev.leakcode.ui.theme.LeakColors
 import dev.leakcode.ui.theme.LeakIcon
 import dev.leakcode.ui.theme.LeakIconButton
 import dev.leakcode.ui.theme.LeakIcons
-import dev.leakcode.ui.theme.LeakRadius
 import dev.leakcode.ui.theme.LeakRadiusRow
 import dev.leakcode.ui.theme.LeakSwitch
 import dev.leakcode.ui.theme.LeakTapTarget
@@ -78,16 +77,38 @@ import dev.leakcode.ui.theme.rememberTapHaptic
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
+private enum class SettingsPage {
+    Root,
+    Preferences,
+    Appearance,
+    Providers,
+    Models,
+    Commands,
+    SetupQr,
+    WebUi,
+    Performance,
+    Access,
+    Engine,
+    About,
+}
+
 private data class ModelEntry(
     val id: String,
     val label: String,
     val source: String,
 )
 
+private data class ChoiceOption(val value: String, val label: String)
+
+private val FONT_SIZE_OPTIONS = (12..16).map { ChoiceOption(it.toString(), "${it}sp") }
+private val UI_SCALE_OPTIONS = listOf(85, 90, 100, 110, 120).map {
+    ChoiceOption(it.toString(), "$it%")
+}
+
 /**
- * Full-screen settings: Preferences, Appearance, Providers, Models, Commands,
- * Setup QR, Local WebUI, Performance, engine/recovery and About. Every action
- * keeps its original ViewModel wiring; new UI preferences persist locally.
+ * Full-screen settings with a section list on the root page and one flat page
+ * per section (no cards). Every original action keeps its ViewModel wiring;
+ * new UI preferences persist locally.
  */
 @Composable
 fun SettingsScreen(
@@ -141,6 +162,7 @@ fun SettingsScreen(
     disabledModels: List<String> = emptyList(),
     onModelEnabled: (String, Boolean) -> Unit = { _, _ -> },
 ) {
+    var page by remember { mutableStateOf(SettingsPage.Root) }
     var editing by remember { mutableStateOf<ProviderProfile?>(null) }
     var adding by remember { mutableStateOf(false) }
     var customProxyText by remember(unlimited.customProxy) { mutableStateOf(unlimited.customProxy) }
@@ -152,13 +174,16 @@ fun SettingsScreen(
     val context = LocalContext.current
     val version = remember(context) { appVersionName(context) }
     val haptics = rememberTapHaptic()
+    val scrollState = rememberScrollState()
 
+    LaunchedEffect(page) { scrollState.scrollTo(0) }
     LaunchedEffect(copiedWebToken) {
         if (copiedWebToken) {
             delay(1600)
             copiedWebToken = false
         }
     }
+    BackHandler(enabled = page != SettingsPage.Root) { page = SettingsPage.Root }
 
     val modelEntries = remember(favoriteModels, recentModels, disabledModels) {
         val seen = HashSet<String>()
@@ -191,6 +216,10 @@ fun SettingsScreen(
         }
     }
 
+    fun goBack() {
+        if (page == SettingsPage.Root) onBack() else page = SettingsPage.Root
+    }
+
     Box(modifier = Modifier.fillMaxSize().leakBackdrop()) {
         Box(
             modifier = Modifier
@@ -209,22 +238,24 @@ fun SettingsScreen(
                 ) {
                     LeakIconButton(
                         icon = LeakIcons.ArrowLeft,
-                        contentDescription = "Back",
-                        onClick = onBack,
+                        contentDescription = if (page == SettingsPage.Root) "Back to chat" else "Back to settings",
+                        onClick = { goBack() },
                         tint = LeakColors.Text,
                     )
                     Text(
-                        text = "Settings",
+                        text = pageTitle(page),
                         style = MaterialTheme.typography.titleMedium,
                         color = LeakColors.Text,
                         modifier = Modifier.weight(1f),
                     )
-                    LeakIconButton(
-                        icon = LeakIcons.Search,
-                        contentDescription = "Search chats",
-                        onClick = onOpenSearch,
-                        tint = LeakColors.Text,
-                    )
+                    if (page == SettingsPage.Root) {
+                        LeakIconButton(
+                            icon = LeakIcons.Search,
+                            contentDescription = "Search chats",
+                            onClick = onOpenSearch,
+                            tint = LeakColors.Text,
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -236,751 +267,130 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(scrollState)
                         .navigationBarsPadding()
-                        .padding(horizontal = 12.dp)
-                        .padding(top = 12.dp, bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 4.dp, bottom = 32.dp),
                 ) {
-                    // ----- Preferences -----
-                    SettingsSection(title = "Preferences") {
-                        ChoiceRow(
-                            label = "Layout",
-                            options = listOf(
-                                ChoiceOption(ChatViewModel.LAYOUT_TABS, "Tabs"),
-                                ChoiceOption(ChatViewModel.LAYOUT_SIDEBAR, "Sidebar"),
-                            ),
-                            selected = uiPrefs.layout,
-                            onSelect = { onUiPrefs(uiPrefs.copy(layout = it)) },
+                    when (page) {
+                        SettingsPage.Root -> RootPage(
+                            page = page,
+                            uiPrefs = uiPrefs,
+                            display = display,
+                            settings = settings,
+                            providers = providers,
+                            disabledModels = disabledModels,
+                            modelEntriesCount = modelEntries.size,
+                            webUi = webUi,
+                            connection = connection,
+                            version = version,
+                            onOpen = { page = it },
                         )
-                        Text(
-                            text = if (uiPrefs.layout == ChatViewModel.LAYOUT_TABS) {
-                                "Tabs shows every open chat in the top or bottom strip. Sessions stays in the drawer."
-                            } else {
-                                "Sidebar shows the active chat title with a sessions button instead of a tab strip."
+
+                        SettingsPage.Preferences -> PreferencesPage(
+                            uiPrefs = uiPrefs,
+                            onUiPrefs = onUiPrefs,
+                            unlimited = unlimited,
+                            onUnlimited = onUnlimited,
+                        )
+
+                        SettingsPage.Appearance -> AppearancePage(
+                            uiPrefs = uiPrefs,
+                            onUiPrefs = onUiPrefs,
+                            display = display,
+                            onAmoled = onAmoled,
+                            onUiScale = onUiScale,
+                            settings = settings,
+                            onHoliday = onHoliday,
+                            onSnow = onSnow,
+                            onLights = onLights,
+                            onSounds = onSounds,
+                        )
+
+                        SettingsPage.Providers -> ProvidersPage(
+                            providers = providers,
+                            onOpenProvider = onOpenProvider,
+                            onEdit = { editing = it },
+                            onAdd = { adding = true },
+                            onMove = onMoveProvider,
+                            onRemove = onRemoveProvider,
+                        )
+
+                        SettingsPage.Models -> ModelsPage(
+                            disabledModels = disabledModels,
+                            favoriteModels = favoriteModels,
+                            modelEntries = modelEntries,
+                            filteredModels = filteredModels,
+                            modelFilter = modelFilter,
+                            onFilterChange = { modelFilter = it },
+                            onModelEnabled = onModelEnabled,
+                        )
+
+                        SettingsPage.Commands -> CommandsPage(onOpenSearch = onOpenSearch)
+
+                        SettingsPage.SetupQr -> SetupQrPage(
+                            qrMessage = qrMessage,
+                            onShareQr = onShareQr,
+                            onScanQr = onScanQr,
+                        )
+
+                        SettingsPage.WebUi -> WebUiPage(
+                            webUi = webUi,
+                            showToken = showWebToken,
+                            copiedToken = copiedWebToken,
+                            onToggleToken = { showWebToken = !showWebToken },
+                            onCopyToken = {
+                                haptics()
+                                clipboard.setText(AnnotatedString(webUi.token))
+                                copiedWebToken = true
                             },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LeakColors.Muted,
-                        )
-                        if (uiPrefs.layout == ChatViewModel.LAYOUT_TABS) {
-                            ChoiceRow(
-                                label = "Tab strip position",
-                                options = listOf(
-                                    ChoiceOption(ChatViewModel.TAB_POSITION_TOP, "Top"),
-                                    ChoiceOption(ChatViewModel.TAB_POSITION_BOTTOM, "Bottom"),
-                                ),
-                                selected = uiPrefs.tabPosition,
-                                onSelect = { onUiPrefs(uiPrefs.copy(tabPosition = it)) },
-                            )
-                        }
-                        SettingSwitch(
-                            title = "Show thinking",
-                            subtitle = "Keep the collapsible thinking row on finished replies (collapsed until tapped).",
-                            checked = uiPrefs.showThinking,
-                            onChange = { onUiPrefs(uiPrefs.copy(showThinking = it)) },
-                        )
-                        SettingSwitch(
-                            title = "Model footer",
-                            subtitle = "Show the model name and reply duration under finished answers.",
-                            checked = uiPrefs.showModelFooter,
-                            onChange = { onUiPrefs(uiPrefs.copy(showModelFooter = it)) },
-                        )
-                        SettingSwitch(
-                            title = "Haptics",
-                            subtitle = "Short tap feedback on buttons, tabs and sends.",
-                            checked = uiPrefs.haptics,
-                            onChange = { onUiPrefs(uiPrefs.copy(haptics = it)) },
-                        )
-                        SettingSwitch(
-                            title = "Wrap code",
-                            subtitle = "Wrap long lines in code blocks; turn off to scroll them horizontally.",
-                            checked = uiPrefs.wrapCode,
-                            onChange = { onUiPrefs(uiPrefs.copy(wrapCode = it)) },
-                        )
-                        SettingSwitch(
-                            title = "Reduce motion",
-                            subtitle = "Pause transitions, shimmer and spinners. Effects also stop when the system asks for reduced motion.",
-                            checked = uiPrefs.reduceMotion,
-                            onChange = { onUiPrefs(uiPrefs.copy(reduceMotion = it)) },
-                        )
-                        SettingSwitch(
-                            title = "Glass effect",
-                            subtitle = "Blur glass panels on Android 12L+. Off, on older Android, in Performance mode or on low-RAM defaults it uses a solid dark surface.",
-                            checked = uiPrefs.glassEffect,
-                            onChange = { onUiPrefs(uiPrefs.copy(glassEffect = it)) },
-                        )
-                        SettingSwitch(
-                            title = "Enter to send",
-                            subtitle = "Physical keyboard: Enter sends, Shift+Enter adds a new line.",
-                            checked = uiPrefs.enterToSend,
-                            onChange = { onUiPrefs(uiPrefs.copy(enterToSend = it)) },
-                        )
-                        SettingSwitch(
-                            title = "Auto-continue on output limit",
-                            subtitle = "When finish_reason is length, send continue automatically (up to 4 times).",
-                            checked = unlimited.autoContinue,
-                            onChange = { onUnlimited(unlimited.copy(autoContinue = it)) },
-                            enabled = unlimited.master,
-                        )
-                    }
-
-                    // ----- Appearance -----
-                    SettingsSection(title = "Appearance") {
-                        SettingSwitch(
-                            title = "AMOLED black",
-                            subtitle = "Pure black background and true-black surfaces; turn off for lifted charcoal.",
-                            checked = display.amoledBlack,
-                            onChange = onAmoled,
-                        )
-                        ChoiceRow(
-                            label = "UI scale",
-                            options = listOf(
-                                ChoiceOption("85", "85%"),
-                                ChoiceOption("90", "90%"),
-                                ChoiceOption("100", "100%"),
-                                ChoiceOption("110", "110%"),
-                                ChoiceOption("120", "120%"),
-                            ),
-                            selected = listOf(0.85f, 0.9f, 1.0f, 1.1f, 1.2f)
-                                .firstOrNull { abs(display.uiScale - it) < 0.001f }
-                                ?.let { (it * 100).toInt().toString() }
-                                ?: "100",
-                            onSelect = { key -> onUiScale(key.toFloat() / 100f) },
-                        )
-                        Text(
-                            text = "Scales text and controls across chat, setup and settings without restarting.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LeakColors.Muted,
-                        )
-                        ChoiceRow(
-                            label = "Body text size",
-                            options = (12..16).map { ChoiceOption(it.toString(), "${it}sp") },
-                            selected = uiPrefs.fontSize.toString(),
-                            onSelect = { key -> onUiPrefs(uiPrefs.copy(fontSize = key.toInt())) },
-                        )
-                        SettingSwitch(
-                            title = "Holiday mode",
-                            subtitle = "Turns every seasonal effect on or off.",
-                            checked = settings.holiday,
-                            onChange = onHoliday,
-                        )
-                        SettingSwitch(
-                            title = "Snow",
-                            subtitle = "Snowfall on empty chat, snowdrift on the input.",
-                            checked = settings.snow && settings.holiday,
-                            onChange = onSnow,
-                            enabled = settings.holiday,
-                        )
-                        SettingSwitch(
-                            title = "Lights",
-                            subtitle = "String lights, thinking lights, status light.",
-                            checked = settings.lights && settings.holiday,
-                            onChange = onLights,
-                            enabled = settings.holiday,
-                        )
-                        SettingSwitch(
-                            title = "Sounds",
-                            subtitle = "Soft chimes on send and finish.",
-                            checked = settings.sounds && settings.holiday,
-                            onChange = onSounds,
-                            enabled = settings.holiday,
-                        )
-                        Text(
-                            text = "Effects pause in the background and stop when Reduce motion or Performance mode is on.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LeakColors.Muted,
-                        )
-                    }
-
-                    // ----- Providers -----
-                    SettingsSection(title = "Providers") {
-                        Text(
-                            text = "Built-in Free models work with no API key. Add BYOK or local OpenAI-compatible providers below; keys stay in Android Keystore-backed encrypted preferences on this device.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LeakColors.Muted,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            LeakButton(
-                                text = "Primary provider settings",
-                                onClick = onOpenProvider,
-                                style = LeakButtonStyle.Secondary,
-                                icon = LeakIcons.Server,
-                                modifier = Modifier.weight(1f),
-                                compact = true,
-                            )
-                        }
-                        SectionLabel(text = "Failover order")
-                        providers.forEachIndexed { index, profile ->
-                            ProviderRow(
-                                index = index,
-                                profile = profile,
-                                total = providers.size,
-                                onEdit = { if (index == 0) onOpenProvider() else editing = profile },
-                                onMove = onMoveProvider,
-                                onRemove = onRemoveProvider,
-                            )
-                        }
-                        LeakButton(
-                            text = "Add provider",
-                            onClick = { adding = true },
-                            style = LeakButtonStyle.Secondary,
-                            icon = LeakIcons.Plus,
-                            compact = true,
-                        )
-                        Text(
-                            text = "The primary provider serves new turns. On a 5xx or transport failure LeakCode fails over down this list; a 429 wall rotates the exit or holds per account.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LeakColors.Muted,
-                        )
-                    }
-
-                    // ----- Models -----
-                    SettingsSection(title = "Models") {
-                        Text(
-                            text = "Favorites are starred in the model picker. Turn a model off to hide it from the picker; its provider configuration and keys stay untouched.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LeakColors.Muted,
-                        )
-                        LeakTextField(
-                            value = modelFilter,
-                            onValueChange = { modelFilter = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            placeholder = "Filter models",
-                            singleLine = true,
-                            leadingIcon = {
-                                LeakIcon(
-                                    icon = LeakIcons.Search,
-                                    contentDescription = null,
-                                    tint = LeakColors.Muted,
-                                    size = 18.dp,
-                                )
-                            },
-                            trailingIcon = if (modelFilter.isNotEmpty()) {
-                                {
-                                    LeakIconButton(
-                                        icon = LeakIcons.X,
-                                        contentDescription = "Clear model filter",
-                                        onClick = { modelFilter = "" },
-                                        tint = LeakColors.Muted,
-                                        iconSize = 16.dp,
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                        )
-                        Text(
-                            text = "${disabledModels.size} hidden from picker · ${favoriteModels.size} favorite" +
-                                if (favoriteModels.size == 1) "" else "s",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LeakColors.Muted,
-                        )
-                        if (filteredModels.isEmpty()) {
-                            Text(
-                                text = "No models match this filter.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = LeakColors.Muted,
-                            )
-                        } else {
-                            filteredModels.forEach { entry ->
-                                val enabled = !disabledModels.any { it.equals(entry.id, ignoreCase = true) }
-                                ModelToggleRow(
-                                    entry = entry,
-                                    favorite = favoriteModels.any { it.equals(entry.id, ignoreCase = true) },
-                                    checked = enabled,
-                                    onChange = { onModelEnabled(entry.id, it) },
-                                )
-                            }
-                        }
-                    }
-
-                    // ----- Commands -----
-                    SettingsSection(title = "Commands") {
-                        Text(
-                            text = "Type a command in the composer and pick it from the slash list.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LeakColors.Muted,
-                        )
-                        CommandRow("/new", "Start a new chat")
-                        CommandRow("/sessions", "Open the sessions drawer")
-                        CommandRow("/models", "Open the model picker")
-                        CommandRow("/providers", "Edit the primary provider")
-                        CommandRow("/settings", "Open settings")
-                        CommandRow("/share", "Share the current chat transcript")
-                        CommandRow("/clear", "Clear the current chat")
-                        LeakButton(
-                            text = "Search chats",
-                            onClick = onOpenSearch,
-                            style = LeakButtonStyle.Secondary,
-                            icon = LeakIcons.Search,
-                            compact = true,
-                        )
-                    }
-
-                    // ----- Setup QR -----
-                    SettingsSection(title = "Setup QR") {
-                        Text(
-                            text = "Share providers or bring a setup from another device with a QR code. Payloads carry only provider name, endpoint and model id. API keys are never included.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LeakColors.Muted,
-                        )
-                        ActionRow {
-                            LeakButton(
-                                text = "Share setup QR",
-                                onClick = onShareQr,
-                                style = LeakButtonStyle.Primary,
-                                icon = LeakIcons.Share2,
-                                compact = true,
-                            )
-                            LeakButton(
-                                text = "Scan setup QR",
-                                onClick = onScanQr,
-                                style = LeakButtonStyle.Secondary,
-                                icon = LeakIcons.ScanLine,
-                                compact = true,
-                            )
-                        }
-                        if (qrMessage.isNotBlank()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(LeakRadiusRow))
-                                    .background(LeakColors.SurfaceRaised)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                LeakIcon(
-                                    icon = LeakIcons.Info,
-                                    contentDescription = null,
-                                    tint = LeakColors.RedText,
-                                    size = 16.dp,
-                                    modifier = Modifier.padding(top = 2.dp),
-                                )
-                                Text(
-                                    text = qrMessage,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = LeakColors.Text,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                    }
-
-                    // ----- Local WebUI -----
-                    SettingsSection(title = "Local WebUI") {
-                        StatusLine(
-                            label = "Status",
-                            value = if (webUi.running) {
-                                "running on 127.0.0.1:${webUi.port}"
-                            } else {
-                                webUi.error ?: "stopped"
-                            },
-                        )
-                        if (webUi.token.isNotBlank()) {
-                            StatusLine(
-                                label = "Token",
-                                value = if (showWebToken) webUi.token else "••••••••••••••••",
-                            )
-                        }
-                        Text(
-                            text = "The dashboard is served only on the loopback interface (127.0.0.1) and requires this token. It can view the active chat, send messages, start a new chat, rotate the exit and clear lockout.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LeakColors.Muted,
-                        )
-                        ActionRow {
-                            if (webUi.running) {
-                                LeakButton(
-                                    text = "Stop WebUI",
-                                    onClick = onStopWebUi,
-                                    style = LeakButtonStyle.Secondary,
-                                    icon = LeakIcons.Square,
-                                    compact = true,
-                                )
-                                LeakButton(
-                                    text = "Open dashboard",
-                                    onClick = {
-                                        runCatching {
-                                            uriHandler.openUri("http://127.0.0.1:${webUi.port}/?token=${webUi.token}")
-                                        }
-                                    },
-                                    style = LeakButtonStyle.Primary,
-                                    icon = LeakIcons.ExternalLink,
-                                    compact = true,
-                                )
-                            } else {
-                                LeakButton(
-                                    text = "Start WebUI",
-                                    onClick = onStartWebUi,
-                                    style = LeakButtonStyle.Primary,
-                                    icon = LeakIcons.Globe,
-                                    compact = true,
-                                )
-                            }
-                            if (webUi.token.isNotBlank()) {
-                                LeakButton(
-                                    text = if (showWebToken) "Hide token" else "Show token",
-                                    onClick = { showWebToken = !showWebToken },
-                                    style = LeakButtonStyle.Ghost,
-                                    icon = if (showWebToken) LeakIcons.EyeOff else LeakIcons.Eye,
-                                    compact = true,
-                                )
-                                LeakButton(
-                                    text = if (copiedWebToken) "Copied" else "Copy token",
-                                    onClick = {
-                                        haptics()
-                                        clipboard.setText(AnnotatedString(webUi.token))
-                                        copiedWebToken = true
-                                    },
-                                    style = LeakButtonStyle.Secondary,
-                                    icon = if (copiedWebToken) LeakIcons.Check else LeakIcons.Copy,
-                                    compact = true,
-                                )
-                            }
-                        }
-                    }
-
-                    // ----- Performance -----
-                    SettingsSection(title = "Performance") {
-                        SettingSwitch(
-                            title = "Performance mode",
-                            subtitle = "Turns off blur, snow, sparkles and shimmer; lights stay static. On by default on low-RAM devices.",
-                            checked = settings.performanceMode,
-                            onChange = onPerformance,
-                        )
-                        Text(
-                            text = "With Performance mode on, glass panels use a flat #141414 surface and effects pause.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LeakColors.Muted,
-                        )
-                    }
-
-                    // ----- LeakCode Access -----
-                    SettingsSection(title = "LeakCode Access") {
-                        StatusLine("Access", "Local · unlocked on this device")
-                        StatusLine("Account / payment", "none required")
-                        StatusLine(
-                            "Guard",
-                            "${guard.strikes} strikes · ${guard.repairs} repairs · ${guard.lastDecision}",
-                        )
-                        SettingSwitch(
-                            title = "LeakCode Access",
-                            subtitle = "Local access is always on: auto-resume walls, rotate exits on 429, and continue long answers. No account, no subscription, no payment.",
-                            checked = unlimited.master,
-                            onChange = { onUnlimited(unlimited.copy(master = it)) },
-                        )
-                        SettingSwitch(
-                            title = "Auto-resume after a wall",
-                            subtitle = "Clear lockout state, rotate the exit, back off on the wall ladder, then send continue.",
-                            checked = unlimited.autoResume,
-                            onChange = { onUnlimited(unlimited.copy(autoResume = it)) },
-                            enabled = unlimited.master,
-                        )
-                        SettingSwitch(
-                            title = "Rotate exit on usage wall",
-                            subtitle = "Route provider calls through the local lane and rotate on 429 or free usage limit.",
-                            checked = unlimited.rotateOnLimit,
-                            onChange = { onUnlimited(unlimited.copy(rotateOnLimit = it)) },
-                            enabled = unlimited.master,
-                        )
-                        SettingSwitch(
-                            title = "Fresh WARP identity first",
-                            subtitle = "Register a new Cloudflare WARP peer, bring up WireGuard for the lane UID only, then prove the exit.",
-                            checked = unlimited.freshWarp,
-                            onChange = { onUnlimited(unlimited.copy(freshWarp = it)) },
-                            enabled = unlimited.master && unlimited.rotateOnLimit,
-                        )
-                        SettingSwitch(
-                            title = "Shield (strict Protect)",
-                            subtitle = "Include the aggressive Transsion performance disable step when running Protect.",
-                            checked = unlimited.shield,
-                            onChange = { onUnlimited(unlimited.copy(shield = it)) },
-                            enabled = unlimited.master,
-                        )
-                        ChoiceRow(
-                            label = "Egress mode",
-                            options = listOf(
-                                ChoiceOption(EgressMode.MODE_WARP, EgressMode.MODE_WARP),
-                                ChoiceOption(EgressMode.MODE_TOR, EgressMode.MODE_TOR),
-                                ChoiceOption(EgressMode.MODE_CUSTOM, EgressMode.MODE_CUSTOM),
-                                ChoiceOption(EgressMode.MODE_CLEAN, EgressMode.MODE_CLEAN),
-                            ),
-                            selected = unlimited.egressMode.lowercase(),
-                            onSelect = { onUnlimited(unlimited.copy(egressMode = it)) },
-                            enabled = unlimited.master,
-                        )
-                        if (unlimited.egressMode.equals(EgressMode.MODE_CUSTOM, ignoreCase = true)) {
-                            ChoiceRow(
-                                label = "Proxy type",
-                                options = listOf(
-                                    ChoiceOption(EgressMode.TYPE_SOCKS5, EgressMode.TYPE_SOCKS5),
-                                    ChoiceOption(EgressMode.TYPE_HTTP, EgressMode.TYPE_HTTP),
-                                ),
-                                selected = unlimited.customType.lowercase(),
-                                onSelect = { onUnlimited(unlimited.copy(customType = it)) },
-                                enabled = unlimited.master,
-                            )
-                            LeakTextField(
-                                value = customProxyText,
-                                onValueChange = { customProxyText = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = "Custom proxy host:port",
-                                singleLine = true,
-                                enabled = unlimited.master,
-                            )
-                            LeakButton(
-                                text = "Save custom proxy",
-                                onClick = {
-                                    onUnlimited(
-                                        unlimited.copy(
-                                            customProxy = customProxyText.trim(),
-                                            egressMode = EgressMode.MODE_CUSTOM,
-                                        ),
-                                    )
-                                },
-                                enabled = unlimited.master && customProxyText.isNotBlank(),
-                                style = LeakButtonStyle.Primary,
-                                compact = true,
-                            )
-                        }
-                        ActionRow {
-                            LeakButton(
-                                text = "Rotate exit now",
-                                onClick = onRotateNow,
-                                enabled = !connection.busy,
-                                style = LeakButtonStyle.Secondary,
-                                icon = LeakIcons.RefreshCw,
-                                compact = true,
-                            )
-                            LeakButton(
-                                text = "Clear lockout",
-                                onClick = onClearLockout,
-                                style = LeakButtonStyle.Ghost,
-                                icon = LeakIcons.RotateCcw,
-                                compact = true,
-                            )
-                        }
-                    }
-
-                    // ----- Engine & recovery -----
-                    SettingsSection(title = "Engine & recovery") {
-                        Text(
-                            text = if (connection.busy) {
-                                "Working…"
-                            } else {
-                                connection.message.ifBlank {
-                                    "Lane companion, fallback Termux, WARP tunnel and Shizuku status"
+                            onStart = onStartWebUi,
+                            onStop = onStopWebUi,
+                            onOpen = {
+                                runCatching {
+                                    uriHandler.openUri("http://127.0.0.1:${webUi.port}/?token=${webUi.token}")
                                 }
                             },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (connection.message.isNotBlank() && !connection.busy) {
-                                LeakColors.Text
-                            } else {
-                                LeakColors.Muted
+                        )
+
+                        SettingsPage.Performance -> PerformancePage(
+                            performanceMode = settings.performanceMode,
+                            onPerformance = onPerformance,
+                        )
+
+                        SettingsPage.Access -> AccessPage(
+                            unlimited = unlimited,
+                            onUnlimited = onUnlimited,
+                            connection = connection,
+                            guard = guard,
+                            customProxyText = customProxyText,
+                            onCustomProxyText = { customProxyText = it },
+                            onClearLockout = onClearLockout,
+                            onRotateNow = onRotateNow,
+                        )
+
+                        SettingsPage.Engine -> EnginePage(
+                            connection = connection,
+                            onRefresh = onRefreshConnection,
+                            onInstallCompanion = onInstallCompanion,
+                            onStartLane = onStartLane,
+                            onRequestVpnConsent = onRequestVpnConsent,
+                            onOpenVpnSettings = onOpenVpnSettings,
+                            onInstallTermux = onInstallTermux,
+                            onRequestTermuxPermission = onRequestTermuxPermission,
+                            onEnableExternalApps = onEnableExternalApps,
+                            onShizukuPermission = onShizukuPermission,
+                            onOpenShizuku = onOpenShizuku,
+                            onProtect = onProtect,
+                        )
+
+                        SettingsPage.About -> AboutPage(
+                            version = version,
+                            updateState = updateState,
+                            onCheckUpdates = onCheckUpdates,
+                            onOpenReleases = {
+                                runCatching { uriHandler.openUri(updateState.releaseUrl) }
                             },
-                        )
-                        StatusLine(
-                            "Lane",
-                            if (connection.laneOk) {
-                                "running on 127.0.0.1:41988 · ${connection.laneMode}/${connection.laneScope}"
-                            } else {
-                                "offline"
-                            },
-                        )
-                        StatusLine("Exit", connection.exitIp ?: "direct / not measured")
-                        StatusLine("WARP tunnel", if (connection.warpTunnelUp) "up (lane UID only)" else "down")
-                        StatusLine("VPN consent", if (connection.vpnConsent) "granted" else "not granted")
-                        StatusLine(
-                            "Lane companion",
-                            when {
-                                connection.companionAvailable -> "installed (preferred)"
-                                connection.companionInstalled -> "installed, signature permission missing"
-                                else -> "not installed"
-                            },
-                        )
-                        StatusLine("Termux fallback", if (connection.termuxInstalled) "installed" else "not installed")
-                        StatusLine("RUN_COMMAND permission", if (connection.termuxPermission) "granted" else "not granted")
-                        StatusLine("Shizuku", connection.shizuku.ifBlank { "checking…" })
-
-                        SectionLabel(text = "Lane pairing")
-                        ActionRow {
-                            LeakButton(
-                                text = "1. Install lane companion",
-                                onClick = onInstallCompanion,
-                                enabled = !connection.busy,
-                                style = LeakButtonStyle.Primary,
-                                icon = LeakIcons.Download,
-                                compact = true,
-                            )
-                            LeakButton(
-                                text = "Allow WARP VPN (system prompt)",
-                                onClick = onRequestVpnConsent,
-                                enabled = !connection.busy,
-                                style = LeakButtonStyle.Secondary,
-                                icon = LeakIcons.Shield,
-                                compact = true,
-                            )
-                            LeakButton(
-                                text = "Open VPN settings",
-                                onClick = onOpenVpnSettings,
-                                enabled = !connection.busy,
-                                style = LeakButtonStyle.Ghost,
-                                compact = true,
-                            )
-                            LeakButton(
-                                text = "Start / restart lane",
-                                onClick = onStartLane,
-                                enabled = !connection.busy,
-                                style = LeakButtonStyle.Primary,
-                                icon = LeakIcons.RefreshCw,
-                                compact = true,
-                            )
-                        }
-
-                        SectionLabel(text = "Termux fallback")
-                        ActionRow {
-                            LeakButton(
-                                text = "Install Termux",
-                                onClick = onInstallTermux,
-                                enabled = !connection.busy,
-                                style = LeakButtonStyle.Secondary,
-                                icon = LeakIcons.Terminal,
-                                compact = true,
-                            )
-                            LeakButton(
-                                text = "Allow relay",
-                                onClick = onRequestTermuxPermission,
-                                enabled = !connection.busy,
-                                style = LeakButtonStyle.Secondary,
-                                compact = true,
-                            )
-                            LeakButton(
-                                text = "Enable external apps",
-                                onClick = onEnableExternalApps,
-                                enabled = !connection.busy,
-                                style = LeakButtonStyle.Ghost,
-                                compact = true,
-                            )
-                            LeakButton(
-                                text = "Refresh",
-                                onClick = onRefreshConnection,
-                                enabled = !connection.busy,
-                                style = LeakButtonStyle.Ghost,
-                                icon = LeakIcons.RefreshCw,
-                                compact = true,
-                            )
-                        }
-
-                        SectionLabel(text = "Shizuku · Protect")
-                        ActionRow {
-                            LeakButton(
-                                text = "Allow Shizuku",
-                                onClick = onShizukuPermission,
-                                enabled = !connection.busy,
-                                style = LeakButtonStyle.Secondary,
-                                icon = LeakIcons.Shield,
-                                compact = true,
-                            )
-                            LeakButton(
-                                text = "Open Shizuku",
-                                onClick = onOpenShizuku,
-                                enabled = !connection.busy,
-                                style = LeakButtonStyle.Ghost,
-                                compact = true,
-                            )
-                            LeakButton(
-                                text = "Protect device",
-                                onClick = onProtect,
-                                enabled = !connection.busy,
-                                style = LeakButtonStyle.Primary,
-                                icon = LeakIcons.Shield,
-                                compact = true,
-                            )
-                        }
-                        Text(
-                            text = "The lane companion is a small same-signature app (dev.leakcode.lane) that runs the lane in its own UID so WARP can include it while LeakCode's own sockets stay direct. Embedded Termux remains the fallback; uninstall any other Termux before installing it. Protect needs Shizuku running; it disables Transsion killers and whitelists LeakCode and the lane.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LeakColors.Muted,
-                        )
-                        Text(
-                            text = "Allow WARP VPN opens Android's own system 'Connection request' dialog. LeakCode uses that VPN permission only to build a Cloudflare WARP tunnel for the lane (exit rotation); your own provider calls stay direct and chat works without it. If the system dialog does not appear, open Android VPN settings and allow LeakCode there.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LeakColors.Muted,
-                        )
-                    }
-
-                    // ----- About -----
-                    SettingsSection(title = "About") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            LeakWordmark(size = 24.sp)
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                text = if (version.isBlank()) "LeakCode" else "v$version",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = LeakColors.Muted,
-                            )
-                        }
-                        Text(
-                            text = "Your keys. Your providers. Your agent.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LeakColors.Muted,
-                        )
-                        SectionLabel(text = "Updates")
-                        Text(
-                            text = updateState.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (updateState.available) LeakColors.RedText else LeakColors.Muted,
-                        )
-                        ActionRow {
-                            LeakButton(
-                                text = if (updateState.checking) "Checking…" else "Check for updates",
-                                onClick = onCheckUpdates,
-                                enabled = !updateState.checking,
-                                style = LeakButtonStyle.Primary,
-                                icon = LeakIcons.RefreshCw,
-                                compact = true,
-                            )
-                            LeakButton(
-                                text = "Open releases",
-                                onClick = { runCatching { uriHandler.openUri(updateState.releaseUrl) } },
-                                style = LeakButtonStyle.Secondary,
-                                icon = LeakIcons.ExternalLink,
-                                compact = true,
-                            )
-                        }
-                        Text(
-                            text = "Updates are checked from github.com/larplaw/LeakCode releases only. LeakCode never downloads or installs an APK automatically.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LeakColors.Muted,
-                        )
-                        SectionLabel(text = "Credits")
-                        Text(
-                            text = "App: @smugglingbitcoins (Discord) · @larplaw (GitHub)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LeakColors.Text,
-                        )
-                        Text(
-                            text = "Engine ideas (MIT): jeko, Richard-NDC, S1lent — opencode-infinite\nUX inspired by ZappCode (@urzappy)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LeakColors.Muted,
-                        )
-                        Text(
-                            text = "Bundled open-source: JetBrains Mono (SIL OFL 1.1), Lucide icons (ISC), Haze (Apache-2.0). Licenses are bundled in the app assets.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LeakColors.Muted,
-                        )
-                        Text(
-                            text = "Built-in Free models run on a keyless inference endpoint; BYOK endpoints are optional. LeakCode rotates providers and exits, never identities. It ships no keys.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LeakColors.Muted,
                         )
                     }
                 }
@@ -1023,41 +433,956 @@ fun SettingsScreen(
     }
 }
 
+private fun pageTitle(page: SettingsPage): String = when (page) {
+    SettingsPage.Root -> "Settings"
+    SettingsPage.Preferences -> "Preferences"
+    SettingsPage.Appearance -> "Appearance"
+    SettingsPage.Providers -> "Providers"
+    SettingsPage.Models -> "Models"
+    SettingsPage.Commands -> "Commands"
+    SettingsPage.SetupQr -> "Setup QR"
+    SettingsPage.WebUi -> "Local WebUI"
+    SettingsPage.Performance -> "Performance"
+    SettingsPage.Access -> "LeakCode Access"
+    SettingsPage.Engine -> "Engine & recovery"
+    SettingsPage.About -> "About"
+}
+
 @Composable
-private fun SettingsSection(
-    title: String,
-    content: @Composable ColumnScope.() -> Unit,
+private fun RootPage(
+    page: SettingsPage,
+    uiPrefs: ChatViewModel.UiPrefs,
+    display: ChatViewModel.DisplaySettings,
+    settings: ChatViewModel.UiSettings,
+    providers: List<ProviderProfile>,
+    disabledModels: List<String>,
+    modelEntriesCount: Int,
+    webUi: WebUiState,
+    connection: ChatViewModel.ConnectionStatus,
+    version: String,
+    onOpen: (SettingsPage) -> Unit,
 ) {
-    val shape = RoundedCornerShape(LeakRadius)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(LeakColors.Surface)
-            .glassBorder(cornerRadius = LeakRadius, strokeWidth = 1.dp)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(14.dp)
-                    .background(LeakColors.Red, RoundedCornerShape(2.dp)),
+    GroupLabel("Chat")
+    NavRow(
+        label = "Preferences",
+        summary = "${if (uiPrefs.layout == ChatViewModel.LAYOUT_TABS) "Tabs" else "Sidebar"} · ${uiPrefs.fontSize}sp",
+        onClick = { onOpen(SettingsPage.Preferences) },
+    )
+    NavRow(
+        label = "Appearance",
+        summary = "Glass ${if (uiPrefs.glassEffect) "on" else "off"} · ${(display.uiScale * 100).toInt()}%",
+        onClick = { onOpen(SettingsPage.Appearance) },
+    )
+
+    GroupLabel("Models")
+    NavRow(
+        label = "Providers",
+        summary = if (providers.size == 1) "1 provider" else "${providers.size} providers",
+        onClick = { onOpen(SettingsPage.Providers) },
+    )
+    NavRow(
+        label = "Models",
+        summary = if (disabledModels.isEmpty()) {
+            "$modelEntriesCount available"
+        } else {
+            "${disabledModels.size} hidden"
+        },
+        onClick = { onOpen(SettingsPage.Models) },
+    )
+    NavRow(
+        label = "Commands",
+        summary = "7 commands",
+        onClick = { onOpen(SettingsPage.Commands) },
+    )
+
+    GroupLabel("Local")
+    NavRow(
+        label = "Setup QR",
+        summary = "Share or scan",
+        onClick = { onOpen(SettingsPage.SetupQr) },
+    )
+    NavRow(
+        label = "Local WebUI",
+        summary = if (webUi.running) "Running :${webUi.port}" else "Stopped",
+        onClick = { onOpen(SettingsPage.WebUi) },
+    )
+
+    GroupLabel("System")
+    NavRow(
+        label = "Performance",
+        summary = if (settings.performanceMode) "On" else "Off",
+        onClick = { onOpen(SettingsPage.Performance) },
+    )
+    NavRow(
+        label = "LeakCode Access",
+        summary = "Local · unlocked",
+        onClick = { onOpen(SettingsPage.Access) },
+    )
+    NavRow(
+        label = "Engine & recovery",
+        summary = when {
+            connection.laneOk -> "Lane online"
+            connection.busy -> "Working…"
+            else -> "Optional"
+        },
+        onClick = { onOpen(SettingsPage.Engine) },
+    )
+
+    GroupLabel("About")
+    NavRow(
+        label = "About",
+        summary = if (version.isBlank()) "LeakCode" else "v$version",
+        onClick = { onOpen(SettingsPage.About) },
+    )
+}
+
+@Composable
+private fun PreferencesPage(
+    uiPrefs: ChatViewModel.UiPrefs,
+    onUiPrefs: (ChatViewModel.UiPrefs) -> Unit,
+    unlimited: ChatViewModel.UnlimitedSettings,
+    onUnlimited: (ChatViewModel.UnlimitedSettings) -> Unit,
+) {
+    ChoiceRow(
+        label = "Layout",
+        options = listOf(
+            ChoiceOption(ChatViewModel.LAYOUT_TABS, "Tabs"),
+            ChoiceOption(ChatViewModel.LAYOUT_SIDEBAR, "Sidebar"),
+        ),
+        selected = uiPrefs.layout,
+        onSelect = { onUiPrefs(uiPrefs.copy(layout = it)) },
+        help = if (uiPrefs.layout == ChatViewModel.LAYOUT_TABS) {
+            "Tabs shows every open chat in the strip; sessions stay in the drawer."
+        } else {
+            "Sidebar hides the tab strip and shows the active chat title with a sessions button."
+        },
+    )
+    if (uiPrefs.layout == ChatViewModel.LAYOUT_TABS) {
+        ChoiceRow(
+            label = "Tab position",
+            options = listOf(
+                ChoiceOption(ChatViewModel.TAB_POSITION_TOP, "Top"),
+                ChoiceOption(ChatViewModel.TAB_POSITION_BOTTOM, "Bottom"),
+            ),
+            selected = uiPrefs.tabPosition,
+            onSelect = { onUiPrefs(uiPrefs.copy(tabPosition = it)) },
+        )
+    }
+    ChoiceRow(
+        label = "Enter key",
+        options = listOf(
+            ChoiceOption("send", "Send"),
+            ChoiceOption("newline", "New line"),
+        ),
+        selected = if (uiPrefs.enterToSend) "send" else "newline",
+        onSelect = { onUiPrefs(uiPrefs.copy(enterToSend = it == "send")) },
+        help = "Physical keyboard: Shift+Enter always adds a new line.",
+    )
+    ToggleRow(
+        title = "Show thinking",
+        help = "Collapsed on finished replies until tapped.",
+        checked = uiPrefs.showThinking,
+        onChange = { onUiPrefs(uiPrefs.copy(showThinking = it)) },
+    )
+    ToggleRow(
+        title = "Show model footer",
+        help = "Small red square, model name and reply duration under finished answers.",
+        checked = uiPrefs.showModelFooter,
+        onChange = { onUiPrefs(uiPrefs.copy(showModelFooter = it)) },
+    )
+    ToggleRow(
+        title = "Auto-continue long answers",
+        help = "When a reply hits the output limit, ask it to continue (up to 4 times).",
+        checked = unlimited.autoContinue,
+        onChange = { onUnlimited(unlimited.copy(autoContinue = it)) },
+        enabled = unlimited.master,
+    )
+    ToggleRow(
+        title = "Haptics",
+        help = "Light tap feedback on tabs, long-press, switches and buttons.",
+        checked = uiPrefs.haptics,
+        onChange = { onUiPrefs(uiPrefs.copy(haptics = it)) },
+    )
+}
+
+@Composable
+private fun AppearancePage(
+    uiPrefs: ChatViewModel.UiPrefs,
+    onUiPrefs: (ChatViewModel.UiPrefs) -> Unit,
+    display: ChatViewModel.DisplaySettings,
+    onAmoled: (Boolean) -> Unit,
+    onUiScale: (Float) -> Unit,
+    settings: ChatViewModel.UiSettings,
+    onHoliday: (Boolean) -> Unit,
+    onSnow: (Boolean) -> Unit,
+    onLights: (Boolean) -> Unit,
+    onSounds: (Boolean) -> Unit,
+) {
+    ChoiceRow(
+        label = "Font size",
+        options = FONT_SIZE_OPTIONS,
+        selected = uiPrefs.fontSize.coerceIn(ChatViewModel.MIN_FONT_SIZE, ChatViewModel.MAX_FONT_SIZE).toString(),
+        onSelect = { onUiPrefs(uiPrefs.copy(fontSize = it.toIntOrNull() ?: ChatViewModel.DEFAULT_FONT_SIZE)) },
+    )
+    ToggleRow(
+        title = "Wrap code",
+        help = "Wrap long code lines; off scrolls them sideways.",
+        checked = uiPrefs.wrapCode,
+        onChange = { onUiPrefs(uiPrefs.copy(wrapCode = it)) },
+    )
+    ToggleRow(
+        title = "Reduce motion",
+        help = "Pause transitions, scanner and spinners. System reduced motion also applies.",
+        checked = uiPrefs.reduceMotion,
+        onChange = { onUiPrefs(uiPrefs.copy(reduceMotion = it)) },
+    )
+    ToggleRow(
+        title = "Glass effect",
+        help = "Blur glass panels on Android 12L+. Below that, when off or in Performance mode it uses a solid dark surface.",
+        checked = uiPrefs.glassEffect,
+        onChange = { onUiPrefs(uiPrefs.copy(glassEffect = it)) },
+    )
+    ToggleRow(
+        title = "AMOLED black",
+        help = "Pure black background and true-black surfaces.",
+        checked = display.amoledBlack,
+        onChange = onAmoled,
+    )
+    ChoiceRow(
+        label = "UI scale",
+        options = UI_SCALE_OPTIONS,
+        selected = UI_SCALE_OPTIONS
+            .firstOrNull { abs(display.uiScale - it.value.toFloat() / 100f) < 0.001f }
+            ?.value
+            ?: "100",
+        onSelect = { key -> onUiScale((key.toFloatOrNull() ?: 100f) / 100f) },
+    )
+    ToggleRow(
+        title = "Holiday mode",
+        help = "Seasonal effects; all paused in the background or when Reduce motion is on.",
+        checked = settings.holiday,
+        onChange = onHoliday,
+    )
+    ToggleRow(
+        title = "Snow",
+        help = "Snowfall on empty chat and snowdrift on the input.",
+        checked = settings.snow && settings.holiday,
+        onChange = onSnow,
+        enabled = settings.holiday,
+    )
+    ToggleRow(
+        title = "Lights",
+        help = "String lights, thinking lights and status light.",
+        checked = settings.lights && settings.holiday,
+        onChange = onLights,
+        enabled = settings.holiday,
+    )
+    ToggleRow(
+        title = "Sounds",
+        help = "Soft chimes on send and finish.",
+        checked = settings.sounds && settings.holiday,
+        onChange = onSounds,
+        enabled = settings.holiday,
+    )
+}
+
+@Composable
+private fun ProvidersPage(
+    providers: List<ProviderProfile>,
+    onOpenProvider: () -> Unit,
+    onEdit: (ProviderProfile) -> Unit,
+    onAdd: () -> Unit,
+    onMove: (String, Int) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    HelpText(
+        "Built-in Free models work with no API key. Add BYOK or local OpenAI-compatible providers below; keys stay in Android Keystore-backed encrypted preferences on this device.",
+    )
+    Box(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
+        LeakButton(
+            text = "Primary provider settings",
+            onClick = onOpenProvider,
+            style = LeakButtonStyle.Secondary,
+            icon = LeakIcons.Server,
+            compact = true,
+        )
+    }
+    GroupLabel("Failover order")
+    providers.forEachIndexed { index, profile ->
+        ProviderRow(
+            index = index,
+            profile = profile,
+            total = providers.size,
+            onEdit = { if (index == 0) onOpenProvider() else onEdit(profile) },
+            onMove = onMove,
+            onRemove = onRemove,
+        )
+    }
+    Box(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
+        LeakButton(
+            text = "Add provider",
+            onClick = onAdd,
+            style = LeakButtonStyle.Secondary,
+            icon = LeakIcons.Plus,
+            compact = true,
+        )
+    }
+    HelpText(
+        "The primary provider serves new turns. On a 5xx or transport failure LeakCode fails over down this list; a 429 wall rotates the exit or holds per account.",
+    )
+}
+
+@Composable
+private fun ModelsPage(
+    disabledModels: List<String>,
+    favoriteModels: List<String>,
+    modelEntries: List<ModelEntry>,
+    filteredModels: List<ModelEntry>,
+    modelFilter: String,
+    onFilterChange: (String) -> Unit,
+    onModelEnabled: (String, Boolean) -> Unit,
+) {
+    HelpText(
+        "Favorites are starred in the model picker. Turn a model off to hide it from the picker; its provider configuration and keys stay untouched.",
+    )
+    Spacer(Modifier.height(10.dp))
+    LeakTextField(
+        value = modelFilter,
+        onValueChange = onFilterChange,
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = "Filter models",
+        singleLine = true,
+        leadingIcon = {
+            LeakIcon(
+                icon = LeakIcons.Search,
+                contentDescription = null,
+                tint = LeakColors.Muted,
+                size = 18.dp,
             )
-            SectionLabel(text = title)
+        },
+        trailingIcon = if (modelFilter.isNotEmpty()) {
+            {
+                LeakIconButton(
+                    icon = LeakIcons.X,
+                    contentDescription = "Clear model filter",
+                    onClick = { onFilterChange("") },
+                    tint = LeakColors.Muted,
+                    iconSize = 16.dp,
+                )
+            }
+        } else {
+            null
+        },
+    )
+    Text(
+        text = "${disabledModels.size} hidden from picker · ${favoriteModels.size} " +
+            (if (favoriteModels.size == 1) "favorite" else "favorites") +
+            " · ${modelEntries.size} total",
+        style = MaterialTheme.typography.labelSmall,
+        color = LeakColors.Muted,
+        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+    )
+    if (filteredModels.isEmpty()) {
+        Text(
+            text = "No models match this filter.",
+            style = MaterialTheme.typography.bodySmall,
+            color = LeakColors.Muted,
+            modifier = Modifier.padding(vertical = 12.dp),
+        )
+    } else {
+        filteredModels.forEach { entry ->
+            val enabled = !disabledModels.any { it.equals(entry.id, ignoreCase = true) }
+            ModelToggleRow(
+                entry = entry,
+                favorite = favoriteModels.any { it.equals(entry.id, ignoreCase = true) },
+                checked = enabled,
+                onChange = { onModelEnabled(entry.id, it) },
+            )
         }
-        content()
     }
 }
 
 @Composable
-private fun SettingSwitch(
+private fun CommandsPage(onOpenSearch: () -> Unit) {
+    HelpText("Type / in the composer and pick a command from the list above it.")
+    Spacer(Modifier.height(4.dp))
+    listOf(
+        "/new" to "Start a new chat",
+        "/sessions" to "Open the sessions drawer",
+        "/models" to "Open the model picker",
+        "/providers" to "Edit the primary provider",
+        "/settings" to "Open settings",
+        "/share" to "Share the current chat transcript",
+        "/clear" to "Clear the current chat",
+    ).forEach { (command, description) ->
+        CommandRow(command = command, description = description)
+        SettingsDivider()
+    }
+    Box(Modifier.padding(top = 12.dp)) {
+        LeakButton(
+            text = "Search chats",
+            onClick = onOpenSearch,
+            style = LeakButtonStyle.Secondary,
+            icon = LeakIcons.Search,
+            compact = true,
+        )
+    }
+}
+
+@Composable
+private fun SetupQrPage(
+    qrMessage: String,
+    onShareQr: () -> Unit,
+    onScanQr: () -> Unit,
+) {
+    HelpText(
+        "Share providers or bring a setup from another device with a QR code. Payloads carry only provider name, endpoint and model id. API keys are never included.",
+    )
+    Spacer(Modifier.height(12.dp))
+    ActionRow {
+        LeakButton(
+            text = "Share setup QR",
+            onClick = onShareQr,
+            style = LeakButtonStyle.Primary,
+            icon = LeakIcons.Share2,
+            compact = true,
+        )
+        LeakButton(
+            text = "Scan setup QR",
+            onClick = onScanQr,
+            style = LeakButtonStyle.Secondary,
+            icon = LeakIcons.ScanLine,
+            compact = true,
+        )
+    }
+    if (qrMessage.isNotBlank()) {
+        Spacer(Modifier.height(12.dp))
+        InfoNote(text = qrMessage, tint = LeakColors.RedText, icon = LeakIcons.Info)
+    }
+}
+
+@Composable
+private fun WebUiPage(
+    webUi: WebUiState,
+    showToken: Boolean,
+    copiedToken: Boolean,
+    onToggleToken: () -> Unit,
+    onCopyToken: () -> Unit,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onOpen: () -> Unit,
+) {
+    StatusLine(
+        label = "Status",
+        value = if (webUi.running) {
+            "Running on 127.0.0.1:${webUi.port}"
+        } else {
+            webUi.error ?: "Stopped"
+        },
+    )
+    StatusLine(
+        label = "Token",
+        value = when {
+            webUi.token.isBlank() -> "Not created yet"
+            showToken -> webUi.token
+            else -> "••••••••••••••••"
+        },
+    )
+    SettingsDivider()
+    HelpText(
+        "The dashboard is served only on the loopback interface (127.0.0.1) and requires this token. It can view the active chat, send messages, start a new chat, rotate the exit and clear lockout.",
+    )
+    Spacer(Modifier.height(12.dp))
+    ActionRow {
+        if (webUi.running) {
+            LeakButton(
+                text = "Stop WebUI",
+                onClick = onStop,
+                style = LeakButtonStyle.Secondary,
+                icon = LeakIcons.Square,
+                compact = true,
+            )
+            LeakButton(
+                text = "Open dashboard",
+                onClick = onOpen,
+                enabled = webUi.token.isNotBlank(),
+                style = LeakButtonStyle.Primary,
+                icon = LeakIcons.ExternalLink,
+                compact = true,
+            )
+        } else {
+            LeakButton(
+                text = "Start WebUI",
+                onClick = onStart,
+                style = LeakButtonStyle.Primary,
+                icon = LeakIcons.Globe,
+                compact = true,
+            )
+        }
+        if (webUi.token.isNotBlank()) {
+            LeakButton(
+                text = if (showToken) "Hide token" else "Show token",
+                onClick = onToggleToken,
+                style = LeakButtonStyle.Ghost,
+                icon = if (showToken) LeakIcons.EyeOff else LeakIcons.Eye,
+                compact = true,
+            )
+            LeakButton(
+                text = if (copiedToken) "Copied" else "Copy token",
+                onClick = onCopyToken,
+                style = LeakButtonStyle.Secondary,
+                icon = if (copiedToken) LeakIcons.Check else LeakIcons.Copy,
+                compact = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PerformancePage(
+    performanceMode: Boolean,
+    onPerformance: (Boolean) -> Unit,
+) {
+    ToggleRow(
+        title = "Performance mode",
+        help = "Turns off blur, snow, sparkles and shimmer; lights stay static. On by default on low-RAM devices.",
+        checked = performanceMode,
+        onChange = onPerformance,
+    )
+    HelpText(
+        "With Performance mode on, glass panels use a flat solid dark surface and effects pause.",
+    )
+}
+
+@Composable
+private fun AccessPage(
+    unlimited: ChatViewModel.UnlimitedSettings,
+    onUnlimited: (ChatViewModel.UnlimitedSettings) -> Unit,
+    connection: ChatViewModel.ConnectionStatus,
+    guard: ChatViewModel.GuardStatus,
+    customProxyText: String,
+    onCustomProxyText: (String) -> Unit,
+    onClearLockout: () -> Unit,
+    onRotateNow: () -> Unit,
+) {
+    StatusLine("Access", "Local · unlocked on this device")
+    StatusLine("Account or payment", "None required")
+    StatusLine("Guard", "${guard.strikes} strikes · ${guard.repairs} repairs · ${guard.lastDecision}")
+    SettingsDivider()
+    ToggleRow(
+        title = "LeakCode Access",
+        help = "Local access: auto-resume walls, rotate exits on 429 and continue long answers. No account or payment.",
+        checked = unlimited.master,
+        onChange = { onUnlimited(unlimited.copy(master = it)) },
+    )
+    ToggleRow(
+        title = "Auto-resume after a wall",
+        help = "Clear lockout state, rotate the exit, back off on the wall ladder, then send continue.",
+        checked = unlimited.autoResume,
+        onChange = { onUnlimited(unlimited.copy(autoResume = it)) },
+        enabled = unlimited.master,
+    )
+    ToggleRow(
+        title = "Rotate exit on usage wall",
+        help = "Route provider calls through the local lane and rotate on 429 or free usage limit.",
+        checked = unlimited.rotateOnLimit,
+        onChange = { onUnlimited(unlimited.copy(rotateOnLimit = it)) },
+        enabled = unlimited.master,
+    )
+    ToggleRow(
+        title = "Fresh WARP identity first",
+        help = "Register a new Cloudflare WARP peer, bring up WireGuard for the lane UID only, then prove the exit.",
+        checked = unlimited.freshWarp,
+        onChange = { onUnlimited(unlimited.copy(freshWarp = it)) },
+        enabled = unlimited.master && unlimited.rotateOnLimit,
+    )
+    ToggleRow(
+        title = "Shield (strict Protect)",
+        help = "Include the aggressive Transsion performance disable step when running Protect.",
+        checked = unlimited.shield,
+        onChange = { onUnlimited(unlimited.copy(shield = it)) },
+        enabled = unlimited.master,
+    )
+    ChoiceRow(
+        label = "Egress mode",
+        options = listOf(
+            ChoiceOption(EgressMode.MODE_WARP, EgressMode.MODE_WARP),
+            ChoiceOption(EgressMode.MODE_TOR, EgressMode.MODE_TOR),
+            ChoiceOption(EgressMode.MODE_CUSTOM, EgressMode.MODE_CUSTOM),
+            ChoiceOption(EgressMode.MODE_CLEAN, EgressMode.MODE_CLEAN),
+        ),
+        selected = unlimited.egressMode.lowercase(),
+        onSelect = { onUnlimited(unlimited.copy(egressMode = it)) },
+        enabled = unlimited.master,
+    )
+    if (unlimited.egressMode.equals(EgressMode.MODE_CUSTOM, ignoreCase = true)) {
+        ChoiceRow(
+            label = "Proxy type",
+            options = listOf(
+                ChoiceOption(EgressMode.TYPE_SOCKS5, EgressMode.TYPE_SOCKS5),
+                ChoiceOption(EgressMode.TYPE_HTTP, EgressMode.TYPE_HTTP),
+            ),
+            selected = unlimited.customType.lowercase(),
+            onSelect = { onUnlimited(unlimited.copy(customType = it)) },
+            enabled = unlimited.master,
+        )
+        LeakTextField(
+            value = customProxyText,
+            onValueChange = onCustomProxyText,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            label = "Custom proxy host:port",
+            singleLine = true,
+            enabled = unlimited.master,
+        )
+        Box(Modifier.padding(top = 8.dp)) {
+            LeakButton(
+                text = "Save custom proxy",
+                onClick = {
+                    onUnlimited(
+                        unlimited.copy(
+                            customProxy = customProxyText.trim(),
+                            egressMode = EgressMode.MODE_CUSTOM,
+                        ),
+                    )
+                },
+                enabled = unlimited.master && customProxyText.isNotBlank(),
+                style = LeakButtonStyle.Primary,
+                compact = true,
+            )
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    ActionRow {
+        LeakButton(
+            text = "Rotate exit now",
+            onClick = onRotateNow,
+            enabled = !connection.busy,
+            style = LeakButtonStyle.Secondary,
+            icon = LeakIcons.RefreshCw,
+            compact = true,
+        )
+        LeakButton(
+            text = "Clear lockout",
+            onClick = onClearLockout,
+            style = LeakButtonStyle.Ghost,
+            icon = LeakIcons.RotateCcw,
+            compact = true,
+        )
+    }
+}
+
+@Composable
+private fun EnginePage(
+    connection: ChatViewModel.ConnectionStatus,
+    onRefresh: () -> Unit,
+    onInstallCompanion: () -> Unit,
+    onStartLane: () -> Unit,
+    onRequestVpnConsent: () -> Unit,
+    onOpenVpnSettings: () -> Unit,
+    onInstallTermux: () -> Unit,
+    onRequestTermuxPermission: () -> Unit,
+    onEnableExternalApps: () -> Unit,
+    onShizukuPermission: () -> Unit,
+    onOpenShizuku: () -> Unit,
+    onProtect: () -> Unit,
+) {
+    Text(
+        text = if (connection.busy) {
+            "Working…"
+        } else {
+            connection.message.ifBlank {
+                "The lane companion, fallback Termux, WARP tunnel and Shizuku status. Chat works without any of it."
+            }
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = if (connection.message.isNotBlank() && !connection.busy) {
+            LeakColors.Text
+        } else {
+            LeakColors.Muted
+        },
+        modifier = Modifier.padding(vertical = 8.dp),
+    )
+    StatusLine(
+        label = "Lane",
+        value = if (connection.laneOk) {
+            "Running on 127.0.0.1:41988 · ${connection.laneMode}/${connection.laneScope}"
+        } else {
+            "Offline"
+        },
+    )
+    StatusLine("Exit", connection.exitIp ?: "Direct / not measured")
+    StatusLine("WARP tunnel", if (connection.warpTunnelUp) "Up (lane UID only)" else "Down")
+    StatusLine("VPN consent", if (connection.vpnConsent) "Granted" else "Not granted")
+    StatusLine(
+        "Lane companion",
+        when {
+            connection.companionAvailable -> "Installed (preferred)"
+            connection.companionInstalled -> "Installed, signature permission missing"
+            else -> "Not installed"
+        },
+    )
+    StatusLine("Termux fallback", if (connection.termuxInstalled) "Installed" else "Not installed")
+    StatusLine("RUN_COMMAND permission", if (connection.termuxPermission) "Granted" else "Not granted")
+    StatusLine("Shizuku", connection.shizuku.ifBlank { "Checking…" })
+
+    GroupLabel("Lane pairing")
+    ActionRow {
+        LeakButton(
+            text = "Install lane companion",
+            onClick = onInstallCompanion,
+            enabled = !connection.busy,
+            style = LeakButtonStyle.Primary,
+            icon = LeakIcons.Download,
+            compact = true,
+        )
+        LeakButton(
+            text = "Allow WARP VPN (system prompt)",
+            onClick = onRequestVpnConsent,
+            enabled = !connection.busy,
+            style = LeakButtonStyle.Secondary,
+            icon = LeakIcons.Shield,
+            compact = true,
+        )
+        LeakButton(
+            text = "Open VPN settings",
+            onClick = onOpenVpnSettings,
+            enabled = !connection.busy,
+            style = LeakButtonStyle.Ghost,
+            compact = true,
+        )
+        LeakButton(
+            text = "Start or restart lane",
+            onClick = onStartLane,
+            enabled = !connection.busy,
+            style = LeakButtonStyle.Primary,
+            icon = LeakIcons.RefreshCw,
+            compact = true,
+        )
+    }
+
+    GroupLabel("Termux fallback")
+    ActionRow {
+        LeakButton(
+            text = "Install Termux",
+            onClick = onInstallTermux,
+            enabled = !connection.busy,
+            style = LeakButtonStyle.Secondary,
+            icon = LeakIcons.Terminal,
+            compact = true,
+        )
+        LeakButton(
+            text = "Allow relay",
+            onClick = onRequestTermuxPermission,
+            enabled = !connection.busy,
+            style = LeakButtonStyle.Secondary,
+            compact = true,
+        )
+        LeakButton(
+            text = "Enable external apps",
+            onClick = onEnableExternalApps,
+            enabled = !connection.busy,
+            style = LeakButtonStyle.Ghost,
+            compact = true,
+        )
+        LeakButton(
+            text = "Refresh",
+            onClick = onRefresh,
+            enabled = !connection.busy,
+            style = LeakButtonStyle.Ghost,
+            icon = LeakIcons.RefreshCw,
+            compact = true,
+        )
+    }
+
+    GroupLabel("Shizuku and Protect")
+    ActionRow {
+        LeakButton(
+            text = "Allow Shizuku",
+            onClick = onShizukuPermission,
+            enabled = !connection.busy,
+            style = LeakButtonStyle.Secondary,
+            icon = LeakIcons.Shield,
+            compact = true,
+        )
+        LeakButton(
+            text = "Open Shizuku",
+            onClick = onOpenShizuku,
+            enabled = !connection.busy,
+            style = LeakButtonStyle.Ghost,
+            compact = true,
+        )
+        LeakButton(
+            text = "Protect device",
+            onClick = onProtect,
+            enabled = !connection.busy,
+            style = LeakButtonStyle.Primary,
+            icon = LeakIcons.Shield,
+            compact = true,
+        )
+    }
+    Spacer(Modifier.height(12.dp))
+    HelpText(
+        "The lane companion is a small same-signature app (dev.leakcode.lane) that runs the lane in its own UID so WARP can include it while LeakCode's own sockets stay direct. Embedded Termux remains the fallback; uninstall any other Termux before installing it. Protect needs Shizuku running; it disables Transsion killers and whitelists LeakCode and the lane.",
+    )
+    Spacer(Modifier.height(8.dp))
+    HelpText(
+        "Allow WARP VPN opens Android's own system Connection request dialog. LeakCode uses that VPN permission only to build a Cloudflare WARP tunnel for the lane (exit rotation); your own provider calls stay direct and chat works without it. If the system dialog does not appear, open Android VPN settings and allow LeakCode there.",
+    )
+}
+
+@Composable
+private fun AboutPage(
+    version: String,
+    updateState: ChatViewModel.UpdateUiState,
+    onCheckUpdates: () -> Unit,
+    onOpenReleases: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        LeakWordmark(size = 24.sp)
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = if (version.isBlank()) "LeakCode" else "v$version",
+            style = MaterialTheme.typography.labelSmall,
+            color = LeakColors.Muted,
+        )
+    }
+    Text(
+        text = "Your keys. Your providers. Your agent.",
+        style = MaterialTheme.typography.bodySmall,
+        color = LeakColors.Muted,
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
+    SettingsDivider()
+
+    GroupLabel("Updates")
+    Text(
+        text = updateState.message,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (updateState.available) LeakColors.RedText else LeakColors.Muted,
+        modifier = Modifier.padding(vertical = 6.dp),
+    )
+    ActionRow {
+        LeakButton(
+            text = if (updateState.checking) "Checking…" else "Check for updates",
+            onClick = onCheckUpdates,
+            enabled = !updateState.checking,
+            style = LeakButtonStyle.Primary,
+            icon = LeakIcons.RefreshCw,
+            compact = true,
+        )
+        LeakButton(
+            text = "Open releases",
+            onClick = onOpenReleases,
+            style = LeakButtonStyle.Secondary,
+            icon = LeakIcons.ExternalLink,
+            compact = true,
+        )
+    }
+    Spacer(Modifier.height(8.dp))
+    HelpText(
+        "Updates are checked from github.com/larplaw/LeakCode releases only. LeakCode never downloads or installs an APK automatically.",
+    )
+
+    GroupLabel("Credits")
+    Text(
+        text = "App: @smugglingbitcoins (Discord) · @larplaw (GitHub)",
+        style = MaterialTheme.typography.bodySmall,
+        color = LeakColors.Text,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+    Text(
+        text = "Engine ideas (MIT): jeko, Richard-NDC, S1lent — opencode-infinite\nUX inspired by ZappCode (@urzappy)",
+        style = MaterialTheme.typography.bodySmall,
+        color = LeakColors.Muted,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+    Spacer(Modifier.height(8.dp))
+    HelpText(
+        "Bundled open-source: JetBrains Mono (SIL OFL 1.1), Lucide icons (ISC), Haze (Apache-2.0). Licenses are bundled in the app assets.",
+    )
+    Spacer(Modifier.height(8.dp))
+    HelpText(
+        "Built-in Free models run on a keyless inference endpoint; BYOK endpoints are optional. LeakCode rotates providers and exits, never identities. It ships no keys.",
+    )
+}
+
+// ----- shared flat rows -----
+
+@Composable
+private fun SettingsDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(LeakColors.Border.copy(alpha = 0.65f)),
+    )
+}
+
+@Composable
+private fun GroupLabel(text: String) {
+    SectionLabel(
+        text = text,
+        modifier = Modifier.padding(start = 2.dp, top = 18.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun NavRow(
+    label: String,
+    summary: String,
+    onClick: () -> Unit,
+) {
+    val haptics = rememberTapHaptic()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable {
+                haptics()
+                onClick()
+            }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = LeakColors.Text,
+            modifier = Modifier.weight(1f),
+        )
+        if (summary.isNotBlank()) {
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.labelSmall,
+                color = LeakColors.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(0.55f, fill = false),
+            )
+        }
+        LeakIcon(
+            icon = LeakIcons.ChevronRight,
+            contentDescription = null,
+            tint = LeakColors.Muted,
+            size = 18.dp,
+        )
+    }
+    SettingsDivider()
+}
+
+@Composable
+private fun ToggleRow(
     title: String,
-    subtitle: String,
+    help: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
     enabled: Boolean = true,
@@ -1065,10 +1390,11 @@ private fun SettingSwitch(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = LeakTapTarget)
-            .alpha(if (enabled) 1f else 0.5f),
+            .heightIn(min = 56.dp)
+            .alpha(if (enabled) 1f else 0.5f)
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1077,16 +1403,16 @@ private fun SettingSwitch(
                 color = LeakColors.Text,
             )
             Text(
-                text = subtitle,
+                text = help,
                 style = MaterialTheme.typography.labelSmall,
                 color = LeakColors.Muted,
+                modifier = Modifier.padding(top = 2.dp),
             )
         }
         LeakSwitch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
+    SettingsDivider()
 }
-
-private data class ChoiceOption(val value: String, val label: String)
 
 @Composable
 private fun ChoiceRow(
@@ -1095,36 +1421,46 @@ private fun ChoiceRow(
     selected: String,
     onSelect: (String) -> Unit,
     enabled: Boolean = true,
+    help: String? = null,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(if (enabled) 1f else 0.5f),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .alpha(if (enabled) 1f else 0.5f)
+            .padding(top = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = LeakColors.Muted,
+            style = MaterialTheme.typography.bodyMedium,
+            color = LeakColors.Text,
         )
+        if (!help.isNullOrBlank()) {
+            Text(
+                text = help,
+                style = MaterialTheme.typography.labelSmall,
+                color = LeakColors.Muted,
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             options.forEach { option ->
-                val isSelected = option.value.equals(selected, ignoreCase = true)
                 ChoiceChip(
                     label = option.label,
-                    selected = isSelected,
+                    selected = option.value.equals(selected, ignoreCase = true),
                     enabled = enabled,
                     onClick = { onSelect(option.value) },
                 )
             }
         }
     }
+    SettingsDivider()
 }
 
 @Composable
@@ -1183,14 +1519,10 @@ private fun ProviderRow(
 ) {
     val primary = index == 0
     val free = FreeModels.isFreeBase(profile.baseUrl)
-    val shape = RoundedCornerShape(LeakRadiusRow)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(LeakColors.SurfaceRaised)
-            .glassBorder(cornerRadius = LeakRadiusRow, strokeWidth = 1.dp)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
@@ -1227,7 +1559,9 @@ private fun ProviderRow(
             overflow = TextOverflow.Ellipsis,
         )
         FlowRow(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -1274,6 +1608,7 @@ private fun ProviderRow(
             }
         }
     }
+    SettingsDivider()
 }
 
 @Composable
@@ -1286,9 +1621,10 @@ private fun ModelToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = LeakTapTarget),
+            .heightIn(min = 52.dp)
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Row(
@@ -1309,7 +1645,7 @@ private fun ModelToggleRow(
                     color = if (checked) LeakColors.Text else LeakColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f, fill = false),
                 )
             }
             Text(
@@ -1322,6 +1658,7 @@ private fun ModelToggleRow(
         }
         LeakSwitch(checked = checked, onCheckedChange = onChange)
     }
+    SettingsDivider()
 }
 
 @Composable
@@ -1329,7 +1666,8 @@ private fun CommandRow(command: String, description: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 32.dp),
+            .heightIn(min = 44.dp)
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1351,7 +1689,9 @@ private fun CommandRow(command: String, description: String) {
 @Composable
 private fun StatusLine(label: String, value: String) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -1359,13 +1699,54 @@ private fun StatusLine(label: String, value: String) {
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = LeakColors.Muted,
-            modifier = Modifier.weight(0.42f),
+            modifier = Modifier.weight(0.4f),
         )
         Text(
             text = value,
             style = MaterialTheme.typography.labelSmall,
             color = LeakColors.Text,
-            modifier = Modifier.weight(0.58f),
+            modifier = Modifier.weight(0.6f),
+        )
+    }
+}
+
+@Composable
+private fun HelpText(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = LeakColors.Muted,
+        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun InfoNote(text: String, tint: Color, icon: Int? = null) {
+    val shape = RoundedCornerShape(LeakRadiusRow)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(LeakColors.SurfaceRaised, shape)
+            .glassBorder(cornerRadius = LeakRadiusRow, strokeWidth = 1.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (icon != null) {
+            LeakIcon(
+                icon = icon,
+                contentDescription = null,
+                tint = tint,
+                size = 16.dp,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = LeakColors.Text,
+            modifier = Modifier.weight(1f),
         )
     }
 }
