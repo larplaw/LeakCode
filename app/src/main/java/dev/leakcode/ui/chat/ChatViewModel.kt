@@ -157,9 +157,9 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         val customType: String = EgressMode.TYPE_SOCKS5,
     )
 
-    /** Display preferences: pure AMOLED black and a uniform UI scale. */
+    /** Display preferences: optional pure AMOLED black and a uniform UI scale. */
     data class DisplaySettings(
-        val amoledBlack: Boolean = true,
+        val amoledBlack: Boolean = false,
         val uiScale: Float = 1.0f,
     )
 
@@ -700,7 +700,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadDisplay(): DisplaySettings = DisplaySettings(
-        amoledBlack = prefs.getBoolean(KEY_AMOLED_BLACK, true),
+        amoledBlack = prefs.getBoolean(KEY_AMOLED_BLACK, false),
         uiScale = normalizeScale(prefs.getFloat(KEY_UI_SCALE, 1.0f)),
     )
 

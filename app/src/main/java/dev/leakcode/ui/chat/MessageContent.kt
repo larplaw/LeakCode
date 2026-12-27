@@ -26,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -46,7 +45,6 @@ import dev.leakcode.ui.theme.LeakIcons
 import dev.leakcode.ui.theme.LeakRadiusRow
 import dev.leakcode.ui.theme.LeakTextSizes
 import dev.leakcode.ui.theme.LocalLeakTextSizes
-import dev.leakcode.ui.theme.rememberTapHaptic
 import kotlinx.coroutines.delay
 
 sealed interface MessageSegment {

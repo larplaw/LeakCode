@@ -5,7 +5,6 @@ package dev.leakcode.ui.settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,7 +73,6 @@ import dev.leakcode.ui.theme.glassBorder
 import dev.leakcode.ui.theme.leakBackdrop
 import dev.leakcode.ui.theme.leakHazeSource
 import dev.leakcode.ui.theme.leakPressable
-import dev.leakcode.ui.theme.rememberTapHaptic
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
@@ -643,7 +641,7 @@ private fun AppearancePage(
     )
     ToggleRow(
         title = "AMOLED black",
-        help = "Pure black background and true-black surfaces.",
+        help = "Use a pure black canvas instead of the near-black #0A0A0A background.",
         checked = display.amoledBlack,
         onChange = onAmoled,
     )

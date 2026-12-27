@@ -19,7 +19,11 @@ Outputs (relative to repo root):
     branding/out/play_icon_512.png
     branding/out/feature_graphic_1024x500.png
     branding/out/splash_logo.png
-    branding/out/notification_icon.png
+
+The splash is the opaque near-black canvas with the JetBrains Mono Bold
+lowercase wordmark ("leak" in red, "code" in off-white). The notification icon
+is the plain white vector at res/drawable/notification_icon.xml and is not
+generated here.
 
 Requires Pillow. The adaptive-icon XML in res/mipmap-anydpi-v26 points at the
 generated foreground (Android 8+ ignores the legacy raster mipmaps), so the
@@ -32,7 +36,7 @@ import sys
 from pathlib import Path
 
 try:
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFont
 except ImportError:  # pragma: no cover
     sys.exit("Pillow is required:  pip install pillow")
 
@@ -42,6 +46,10 @@ OUT = ROOT / "branding" / "out"
 RES = ROOT / "app" / "src" / "main" / "res"
 
 BRAND_BLACK = (0, 0, 0, 255)
+BRAND_BG = (10, 10, 10, 255)
+BRAND_RED = (232, 17, 45, 255)
+BRAND_TEXT = (237, 237, 237, 255)
+JETBRAINS_BOLD = RES / "font" / "jetbrains_mono_bold.ttf"
 DENSITIES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
 ADAPTIVE_DENSITIES = {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}
 
@@ -149,28 +157,34 @@ def make_feature_graphic() -> None:
     print("  app/src/main/res/drawable-nodpi/banner.png")
 
 
-def make_splash(logo: Image.Image) -> None:
-    splash = square(logo, 512, pad_ratio=0.18)
+def make_splash() -> None:
+    if not JETBRAINS_BOLD.exists():
+        sys.exit(f"missing {JETBRAINS_BOLD}")
+    # 512px opaque near-black canvas. The wordmark stays inside the circular
+    # API 32 splash mask (about 341px across) and uses the app palette.
+    size = 512
+    font_size = 70
+    font = ImageFont.truetype(str(JETBRAINS_BOLD), font_size)
+    splash = Image.new("RGBA", (size, size), BRAND_BG)
+    draw = ImageDraw.Draw(splash)
+    measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    leak = "leak"
+    code = "code"
+    bounds = measure.textbbox((0, 0), leak + code, font=font)
+    width = bounds[2] - bounds[0]
+    height = bounds[3] - bounds[1]
+    x = (size - width) // 2 - bounds[0]
+    y = (size - height) // 2 - bounds[1]
+    draw.text((x, y), leak, font=font, fill=BRAND_RED)
+    code_x = x + round(measure.textlength(leak, font=font))
+    draw.text((code_x, y), code, font=font, fill=BRAND_TEXT)
+    OUT.mkdir(parents=True, exist_ok=True)
     splash.save(OUT / "splash_logo.png")
     folder = RES / "drawable-nodpi"
     folder.mkdir(parents=True, exist_ok=True)
     splash.save(folder / "splash_logo.png")
-    print("  branding/out/splash_logo.png  (512px, transparent)")
+    print("  branding/out/splash_logo.png  (512px, opaque wordmark)")
     print("  app/src/main/res/drawable-nodpi/splash_logo.png")
-
-
-def make_notification(logo: Image.Image) -> None:
-    # Flat white silhouette from the alpha channel; the L stays readable at 24dp.
-    alpha = logo.getchannel("A")
-    white = Image.new("RGBA", logo.size, (255, 255, 255, 0))
-    white.putalpha(alpha)
-    icon = square(white, 96, pad_ratio=0.08)
-    icon.save(OUT / "notification_icon.png")
-    print("  branding/out/notification_icon.png  (96px)")
-    folder = RES / "drawable-nodpi"
-    folder.mkdir(parents=True, exist_ok=True)
-    icon.save(folder / "notification_icon.png")
-    print("  app/src/main/res/drawable-nodpi/notification_icon.png")
 
 
 def main() -> None:
@@ -180,9 +194,9 @@ def main() -> None:
     make_mipmaps(logo)
     make_adaptive_foreground(logo)
     make_play_icon(logo)
-    make_splash(logo)
-    make_notification(logo)
+    make_splash()
     make_feature_graphic()
+    print("  notification icon: app/src/main/res/drawable/notification_icon.xml (vector, unchanged)")
     print("done.")
 
 

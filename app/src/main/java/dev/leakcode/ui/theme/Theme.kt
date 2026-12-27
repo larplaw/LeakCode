@@ -202,7 +202,7 @@ private fun leakTypography(baseSize: Int): Typography {
  */
 @Composable
 fun LeakCodeTheme(
-    amoled: Boolean = true,
+    amoled: Boolean = false,
     uiScale: Float = 1.0f,
     fontSize: Int = DEFAULT_FONT_SIZE,
     content: @Composable () -> Unit,
