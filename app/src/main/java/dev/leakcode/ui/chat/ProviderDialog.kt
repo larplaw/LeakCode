@@ -44,7 +44,7 @@ import dev.leakcode.ui.theme.LeakSwitch
 import dev.leakcode.ui.theme.LeakTapTarget
 import dev.leakcode.ui.theme.LeakTextField
 import dev.leakcode.ui.theme.SectionLabel
-import dev.leakcode.ui.theme.rememberTapHaptic
+import dev.leakcode.ui.theme.leakPressable
 
 /**
  * Add/edit one provider profile. Shared by the primary-provider dialog in Chat
@@ -118,7 +118,7 @@ fun ProviderDialog(
     ) {
         Text(
             text = if (freeMode) {
-                "Built-in Free endpoint — no API key required. Everything works out of the box."
+                "Built-in free endpoint - no API key required. Everything works out of the box."
             } else {
                 "OpenAI-compatible endpoint. The API key is optional for local servers and stays in Android Keystore-backed encrypted preferences on this device."
             },
@@ -302,7 +302,6 @@ private fun ChoiceChip(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val haptic = rememberTapHaptic()
     val shape = RoundedCornerShape(LeakRadiusRow)
     Row(
         modifier = Modifier
@@ -314,10 +313,11 @@ private fun ChoiceChip(
                 color = if (selected) LeakColors.Red.copy(alpha = 0.6f) else LeakColors.Border,
                 shape = shape,
             )
-            .clickable {
-                haptic()
-                onClick()
-            }
+            .leakPressable(
+                onClick = onClick,
+                role = androidx.compose.ui.semantics.Role.Button,
+                shape = shape,
+            )
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),

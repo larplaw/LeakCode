@@ -2,11 +2,16 @@ package dev.leakcode.ui.theme
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +19,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,9 +27,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -32,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,8 +50,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -205,6 +220,71 @@ fun LeakTextField(
     }
 }
 
+/**
+ * Tap/long-press surface with no ripple. While pressed, a flat surfaceRaised
+ * layer fades in over the existing background (110ms, skipped with Reduce
+ * motion) and a light haptic fires unless disabled in Preferences.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.leakPressable(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    role: Role? = null,
+    onClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
+    shape: Shape = RectangleShape,
+    pressedColor: Color = LeakColors.SurfaceRaised,
+): Modifier {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val reduce = LocalReduceMotion.current
+    val strength by animateFloatAsState(
+        targetValue = if (pressed && enabled) 1f else 0f,
+        animationSpec = tween(durationMillis = if (reduce) 0 else 110),
+        label = "leakPressed",
+    )
+    val haptic = rememberTapHaptic()
+    val base = this
+        .clip(shape)
+        .drawBehind {
+            if (strength > 0f) {
+                drawRect(pressedColor.copy(alpha = pressedColor.alpha * strength))
+            }
+        }
+    return if (onLongClick != null) {
+        base.combinedClickable(
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled,
+            role = role,
+            onClickLabel = onClickLabel,
+            onLongClickLabel = onLongClickLabel,
+            onLongClick = {
+                haptic()
+                onLongClick()
+            },
+            onClick = {
+                haptic()
+                onClick()
+            },
+        )
+    } else {
+        base.clickable(
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled,
+            role = role,
+            onClickLabel = onClickLabel,
+            onClick = {
+                haptic()
+                onClick()
+            },
+        )
+    }
+}
+
 @Composable
 fun LeakSwitch(
     checked: Boolean,
@@ -214,8 +294,10 @@ fun LeakSwitch(
 ) {
     val haptic = rememberTapHaptic()
     val reduce = LocalReduceMotion.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 19.dp else 3.dp,
+        targetValue = if (checked) 21.dp else 3.dp,
         animationSpec = tween(durationMillis = if (reduce) 0 else 120),
         label = "leakSwitchThumb",
     )
@@ -227,6 +309,8 @@ fun LeakSwitch(
             .alpha(if (enabled) 1f else 0.45f)
             .toggleable(
                 value = checked,
+                interactionSource = interaction,
+                indication = null,
                 enabled = enabled,
                 role = Role.Switch,
                 onValueChange = {
@@ -240,7 +324,15 @@ fun LeakSwitch(
             modifier = Modifier
                 .size(width = 40.dp, height = 24.dp)
                 .background(if (checked) LeakColors.Red else LeakColors.SurfaceRaised, trackShape)
-                .border(1.dp, if (checked) LeakColors.Red else LeakColors.Border, trackShape),
+                .border(
+                    1.dp,
+                    when {
+                        checked -> LeakColors.Red
+                        pressed -> LeakColors.Muted
+                        else -> LeakColors.Border
+                    },
+                    trackShape,
+                ),
         ) {
             Box(
                 modifier = Modifier
@@ -264,7 +356,6 @@ fun LeakButton(
     icon: Int? = null,
     compact: Boolean = false,
 ) {
-    val haptic = rememberTapHaptic()
     val shape = RoundedCornerShape(LeakRadiusRow)
     val bg = when (style) {
         LeakButtonStyle.Primary -> LeakColors.Red
@@ -286,10 +377,12 @@ fun LeakButton(
             .clip(shape)
             .background(bg, shape)
             .then(if (bordered) Modifier.border(1.dp, LeakColors.Border, shape) else Modifier)
-            .clickable(enabled = enabled) {
-                haptic()
-                onClick()
-            }
+            .leakPressable(
+                onClick = onClick,
+                enabled = enabled,
+                role = Role.Button,
+                shape = shape,
+            )
             .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -327,17 +420,18 @@ fun LeakIconButton(
     background: Color = Color.Transparent,
     shape: Shape = RoundedCornerShape(LeakRadiusRow),
 ) {
-    val haptic = rememberTapHaptic()
     Box(
         modifier = modifier
             .size(size)
             .alpha(if (enabled) 1f else 0.4f)
             .clip(shape)
             .background(background)
-            .clickable(enabled = enabled) {
-                haptic()
-                onClick()
-            },
+            .leakPressable(
+                onClick = onClick,
+                enabled = enabled,
+                role = Role.Button,
+                shape = shape,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         LeakIcon(
@@ -359,6 +453,69 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
         color = LeakColors.Muted,
         modifier = modifier,
     )
+}
+
+/** Thin 2dp vertical scrollbar for a verticalScroll container. */
+@Composable
+fun LeakVerticalScrollbar(
+    scrollState: ScrollState,
+    modifier: Modifier = Modifier,
+    color: Color = LeakColors.Muted.copy(alpha = 0.55f),
+) {
+    if (scrollState.maxValue <= 0) return
+    val fraction = (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
+    val visibleFraction = (
+        scrollState.viewportSize.toFloat() /
+            (scrollState.viewportSize + scrollState.maxValue).coerceAtLeast(1).toFloat()
+        ).coerceIn(0f, 1f)
+    Canvas(modifier = modifier.width(2.dp).fillMaxHeight()) {
+        val thumbHeight = (size.height * visibleFraction).coerceIn(18.dp.toPx(), size.height)
+        val top = (size.height - thumbHeight) * fraction
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(0f, top),
+            size = Size(size.width, thumbHeight),
+            cornerRadius = CornerRadius(size.width / 2f, size.width / 2f),
+        )
+    }
+}
+
+/** Thin 2dp vertical scrollbar for a LazyColumn/LazyRow-style list. */
+@Composable
+fun LeakLazyScrollbar(
+    listState: LazyListState,
+    modifier: Modifier = Modifier,
+    color: Color = LeakColors.Muted.copy(alpha = 0.55f),
+) {
+    val metrics by remember(listState) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val visible = info.visibleItemsInfo.size
+            val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
+            if (total <= 1 || visible == 0 || visible >= total) {
+                null
+            } else {
+                val scrollable = (total - visible).coerceAtLeast(1)
+                Triple(
+                    visible.toFloat() / total.toFloat(),
+                    (first.toFloat() / scrollable.toFloat()).coerceIn(0f, 1f),
+                    total,
+                )
+            }
+        }
+    }
+    val current = metrics ?: return
+    Canvas(modifier = modifier.width(2.dp).fillMaxHeight()) {
+        val thumbHeight = (size.height * current.first).coerceIn(18.dp.toPx(), size.height)
+        val top = (size.height - thumbHeight) * current.second
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(0f, top),
+            size = Size(size.width, thumbHeight),
+            cornerRadius = CornerRadius(size.width / 2f, size.width / 2f),
+        )
+    }
 }
 
 /**

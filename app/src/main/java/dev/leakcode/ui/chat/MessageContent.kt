@@ -583,7 +583,6 @@ private fun CodeBlock(
     sizes: LeakTextSizes,
 ) {
     val clipboard = LocalClipboardManager.current
-    val haptic = rememberTapHaptic()
     var wrap by remember(wrapDefault) { mutableStateOf(wrapDefault) }
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -621,10 +620,7 @@ private fun CodeBlock(
                 contentDescription = if (wrap) "Disable code wrapping" else "Wrap code",
                 tint = if (wrap) LeakColors.RedText else LeakColors.Muted,
                 iconSize = 18.dp,
-                onClick = {
-                    haptic()
-                    wrap = !wrap
-                },
+                onClick = { wrap = !wrap },
             )
             LeakIconButton(
                 icon = if (copied) LeakIcons.CopyCheck else LeakIcons.Copy,

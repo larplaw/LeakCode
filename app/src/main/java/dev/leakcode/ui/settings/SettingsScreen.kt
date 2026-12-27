@@ -73,6 +73,7 @@ import dev.leakcode.ui.theme.SectionLabel
 import dev.leakcode.ui.theme.glassBorder
 import dev.leakcode.ui.theme.leakBackdrop
 import dev.leakcode.ui.theme.leakHazeSource
+import dev.leakcode.ui.theme.leakPressable
 import dev.leakcode.ui.theme.rememberTapHaptic
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -173,7 +174,6 @@ fun SettingsScreen(
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val version = remember(context) { appVersionName(context) }
-    val haptics = rememberTapHaptic()
     val scrollState = rememberScrollState()
 
     LaunchedEffect(page) { scrollState.scrollTo(0) }
@@ -340,7 +340,6 @@ fun SettingsScreen(
                             copiedToken = copiedWebToken,
                             onToggleToken = { showWebToken = !showWebToken },
                             onCopyToken = {
-                                haptics()
                                 clipboard.setText(AnnotatedString(webUi.token))
                                 copiedWebToken = true
                             },
@@ -696,7 +695,7 @@ private fun ProvidersPage(
     onRemove: (String) -> Unit,
 ) {
     HelpText(
-        "Built-in Free models work with no API key. Add BYOK or local OpenAI-compatible providers below; keys stay in Android Keystore-backed encrypted preferences on this device.",
+        "Built-in free models work with no API key. Add BYOK or local OpenAI-compatible providers below; keys stay in Android Keystore-backed encrypted preferences on this device.",
     )
     Box(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
         LeakButton(
@@ -1299,7 +1298,7 @@ private fun AboutPage(
         modifier = Modifier.padding(top = 4.dp),
     )
     Text(
-        text = "Engine ideas (MIT): jeko, Richard-NDC, S1lent — opencode-infinite\nUX inspired by ZappCode (@urzappy)",
+        text = "Engine ideas (MIT): jeko, Richard-NDC, S1lent - opencode-infinite\nUX inspired by ZappCode (@urzappy)",
         style = MaterialTheme.typography.bodySmall,
         color = LeakColors.Muted,
         modifier = Modifier.padding(top = 4.dp),
@@ -1310,7 +1309,7 @@ private fun AboutPage(
     )
     Spacer(Modifier.height(8.dp))
     HelpText(
-        "Built-in Free models run on a keyless inference endpoint; BYOK endpoints are optional. LeakCode rotates providers and exits, never identities. It ships no keys.",
+        "Built-in free models run on a keyless inference endpoint; BYOK endpoints are optional. LeakCode rotates providers and exits, never identities. It ships no keys.",
     )
 }
 
@@ -1340,15 +1339,14 @@ private fun NavRow(
     summary: String,
     onClick: () -> Unit,
 ) {
-    val haptics = rememberTapHaptic()
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable {
-                haptics()
-                onClick()
-            }
+            .leakPressable(
+                onClick = onClick,
+                role = androidx.compose.ui.semantics.Role.Button,
+            )
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1470,11 +1468,11 @@ private fun ChoiceChip(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val haptic = rememberTapHaptic()
     val shape = RoundedCornerShape(LeakRadiusRow)
     Row(
         modifier = Modifier
             .heightIn(min = LeakTapTarget)
+            .alpha(if (enabled) 1f else 0.5f)
             .clip(shape)
             .background(if (selected) LeakColors.RedTint else LeakColors.SurfaceRaised, shape)
             .border(
@@ -1482,10 +1480,12 @@ private fun ChoiceChip(
                 color = if (selected) LeakColors.Red.copy(alpha = 0.6f) else LeakColors.Border,
                 shape = shape,
             )
-            .clickable(enabled = enabled) {
-                haptic()
-                onClick()
-            }
+            .leakPressable(
+                onClick = onClick,
+                enabled = enabled,
+                role = androidx.compose.ui.semantics.Role.Button,
+                shape = shape,
+            )
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),

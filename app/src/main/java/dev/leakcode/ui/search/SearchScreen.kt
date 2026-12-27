@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +32,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,7 +51,7 @@ import dev.leakcode.ui.theme.LeakTextField
 import dev.leakcode.ui.theme.SectionLabel
 import dev.leakcode.ui.theme.glassBorder
 import dev.leakcode.ui.theme.leakBackdrop
-import dev.leakcode.ui.theme.rememberTapHaptic
+import dev.leakcode.ui.theme.leakPressable
 
 /**
  * Full-screen search across the live transcript and every saved conversation.
@@ -63,7 +67,10 @@ fun SearchScreen(
     onClose: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    val haptic = rememberTapHaptic()
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
 
     val results: List<ChatViewModel.SearchHit> = remember(query) {
         if (query.isBlank()) emptyList() else onSearch(query)
@@ -94,6 +101,7 @@ fun SearchScreen(
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     placeholder = "Search conversations",
+                    focusRequester = focusRequester,
                     leadingIcon = {
                         LeakIcon(
                             icon = LeakIcons.Search,
@@ -194,11 +202,15 @@ fun SearchScreen(
                                     .clip(RoundedCornerShape(LeakRadiusRow))
                                     .background(LeakColors.Surface)
                                     .glassBorder(cornerRadius = LeakRadiusRow)
-                                    .clickable {
-                                        haptic()
-                                        query = term
-                                        onAddRecent(term)
-                                    }
+                                    .leakPressable(
+                                        onClick = {
+                                            query = term
+                                            onAddRecent(term)
+                                        },
+                                        role = Role.Button,
+                                        onClickLabel = "Search $term",
+                                        shape = RoundedCornerShape(LeakRadiusRow),
+                                    )
                                     .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -266,12 +278,16 @@ fun SearchScreen(
                                 .clip(shape)
                                 .background(LeakColors.Surface)
                                 .glassBorder(cornerRadius = LeakRadiusRow)
-                                .clickable {
-                                    haptic()
-                                    onAddRecent(query.trim())
-                                    onOpenSession(hit.sessionId)
-                                    onClose()
-                                }
+                                .leakPressable(
+                                    onClick = {
+                                        onAddRecent(query.trim())
+                                        onOpenSession(hit.sessionId)
+                                        onClose()
+                                    },
+                                    role = Role.Button,
+                                    onClickLabel = "Open ${hit.sessionTitle.ifBlank { "chat" }}",
+                                    shape = shape,
+                                )
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {

@@ -60,7 +60,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -81,8 +83,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -99,6 +103,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -156,6 +161,7 @@ import dev.leakcode.ui.theme.glassBorder
 import dev.leakcode.ui.theme.glassPanel
 import dev.leakcode.ui.theme.leakBackdrop
 import dev.leakcode.ui.theme.leakHazeSource
+import dev.leakcode.ui.theme.leakPressable
 import dev.leakcode.ui.theme.rememberTapHaptic
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -229,7 +235,6 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     val hazeState = remember { HazeState() }
     val version = remember(context) { appVersionName(context) }
     val online = rememberOnline()
-    val haptics = rememberTapHaptic()
     val reduceMotion = LocalReduceMotion.current
 
     var showSettings by remember { mutableStateOf(false) }
@@ -241,10 +246,12 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     var actionItem by remember { mutableStateOf<ChatViewModel.Item?>(null) }
     var menuSession by remember { mutableStateOf<ChatViewModel.SessionSummary?>(null) }
     var renameTarget by remember { mutableStateOf<ChatViewModel.SessionSummary?>(null) }
+    var deleteTarget by remember { mutableStateOf<ChatViewModel.SessionSummary?>(null) }
     var sparkleTrigger by remember { mutableStateOf(0) }
     var closedTab by remember { mutableStateOf<ClosedTab?>(null) }
     var composerHeightPx by remember { mutableStateOf(0) }
     var unreadIds by remember { mutableStateOf(setOf<String>()) }
+    var slashIndex by remember { mutableStateOf(0) }
     val seenUpdatedAt = remember { mutableMapOf<String, Long>() }
 
     val activeSession = sessions.firstOrNull { it.active }
@@ -503,12 +510,33 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
             info.totalItemsCount == 0 || last >= info.totalItemsCount - 1
         }
     }
+    // Follow the tail only while the reader was already at the bottom. Manual
+    // drags/flings update followTail; programmatic scrolls do not clear it.
+    var followTail by remember { mutableStateOf(true) }
+    var autoScrolling by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            Triple(listState.isScrollInProgress, info.totalItemsCount, last)
+        }.collect { (scrolling, total, last) ->
+            if (scrolling && total > 0 && !autoScrolling) {
+                followTail = last >= total - 1
+            }
+        }
+    }
+    LaunchedEffect(activeId) { followTail = true }
     LaunchedEffect(messages.size, messages.lastOrNull()?.text, messages.lastOrNull()?.kind) {
-        if (messages.isNotEmpty() && (messages.last().kind == ChatViewModel.Kind.USER || atBottom)) {
-            if (reduceMotion) {
-                listState.scrollToItem(messages.lastIndex)
-            } else {
-                listState.animateScrollToItem(messages.lastIndex)
+        if (messages.isNotEmpty() && followTail) {
+            autoScrolling = true
+            try {
+                if (reduceMotion) {
+                    listState.scrollToItem(messages.lastIndex)
+                } else {
+                    listState.animateScrollToItem(messages.lastIndex)
+                }
+            } finally {
+                autoScrolling = false
             }
         }
     }
@@ -599,6 +627,9 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
     } else {
         emptyList()
     }
+    LaunchedEffect(slashMatches.size, input) {
+        if (slashIndex !in slashMatches.indices) slashIndex = 0
+    }
 
     Box(modifier = Modifier.fillMaxSize().leakBackdrop()) {
         Box(modifier = Modifier.fillMaxSize().leakHazeSource(hazeState)) {
@@ -654,15 +685,29 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                     }
                 }
                 val lastMessage = messages.lastOrNull()
-                if (busy && lastMessage != null &&
-                    lastMessage.kind == ChatViewModel.Kind.ASSISTANT &&
-                    lastMessage.text.isNotBlank()
+                if (busy &&
+                    !(lastMessage?.kind == ChatViewModel.Kind.ASSISTANT && lastMessage.text.isBlank())
                 ) {
                     item(key = "scanner") {
                         ScannerRow(enabled = !performanceMode)
                     }
                 }
             }
+            // Opaque system bars keep the #0A0A0A edge-to-edge frame clean over scrolling content.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(statusTop)
+                    .background(LeakColors.Background),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(navBottom)
+                    .background(LeakColors.Background),
+            )
         }
 
         if (stripAtTop) {
@@ -688,10 +733,13 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .onSizeChanged { composerHeightPx = it.height }
-                .imePadding()
-                .navigationBarsPadding(),
+                .padding(bottom = maxOf(imeBottom, navBottom)),
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { composerHeightPx = it.height },
+            ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -702,6 +750,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                     SlashPanel(
                         hazeState = hazeState,
                         commands = slashMatches,
+                        selectedIndex = slashIndex.coerceIn(slashMatches.indices),
                         onCommand = { runCommand(it) },
                     )
                 }
@@ -743,11 +792,17 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                         JumpToLatest(
                             hazeState = hazeState,
                             onClick = {
+                                followTail = true
                                 scope.launch {
-                                    if (reduceMotion) {
-                                        listState.scrollToItem(messages.lastIndex)
-                                    } else {
-                                        listState.animateScrollToItem(messages.lastIndex)
+                                    autoScrolling = true
+                                    try {
+                                        if (reduceMotion) {
+                                            listState.scrollToItem(messages.lastIndex)
+                                        } else {
+                                            listState.animateScrollToItem(messages.lastIndex)
+                                        }
+                                    } finally {
+                                        autoScrolling = false
                                     }
                                 }
                             },
@@ -786,7 +841,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = LeakTapTarget)
-                                    .clickable { statusExpanded = !statusExpanded }
+                                    .leakPressable(onClick = { statusExpanded = !statusExpanded })
                                     .padding(horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -879,7 +934,33 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                                     .padding(vertical = 8.dp)
                                     .onPreviewKeyEvent { event ->
                                         val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
-                                        if (uiPrefs.enterToSend && enter && !event.isShiftPressed) {
+                                        if (slashMatches.isNotEmpty()) {
+                                            val count = slashMatches.size
+                                            when {
+                                                event.key == Key.DirectionDown &&
+                                                    event.type == KeyEventType.KeyDown -> {
+                                                    slashIndex = (slashIndex.coerceIn(0, count - 1) + 1) % count
+                                                    true
+                                                }
+
+                                                event.key == Key.DirectionUp &&
+                                                    event.type == KeyEventType.KeyDown -> {
+                                                    slashIndex =
+                                                        (slashIndex.coerceIn(0, count - 1) - 1 + count) % count
+                                                    true
+                                                }
+
+                                                enter && !event.isShiftPressed -> {
+                                                    if (event.type == KeyEventType.KeyDown) {
+                                                        val chosen = slashMatches[slashIndex.coerceIn(0, count - 1)]
+                                                        runCommand(chosen.command)
+                                                    }
+                                                    true
+                                                }
+
+                                                else -> false
+                                            }
+                                        } else if (uiPrefs.enterToSend && enter && !event.isShiftPressed) {
                                             if (event.type == KeyEventType.KeyDown) submitInput()
                                             true
                                         } else {
@@ -898,7 +979,16 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                                 keyboardOptions = KeyboardOptions(
                                     imeAction = if (uiPrefs.enterToSend) ImeAction.Send else ImeAction.Default,
                                 ),
-                                keyboardActions = KeyboardActions(onSend = { submitInput() }),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        if (slashMatches.isNotEmpty()) {
+                                            val chosen = slashMatches[slashIndex.coerceIn(0, slashMatches.indices)]
+                                            runCommand(chosen.command)
+                                        } else {
+                                            submitInput()
+                                        }
+                                    },
+                                ),
                             )
                             if (snow) {
                                 Snowdrift(
@@ -916,11 +1006,12 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = LeakTapTarget)
-                                    .clip(RoundedCornerShape(LeakRadiusRow))
-                                    .clickable {
-                                        haptics()
-                                        showModelSheet = true
-                                    }
+                                    .leakPressable(
+                                        onClick = { showModelSheet = true },
+                                        role = Role.Button,
+                                        onClickLabel = "Choose model",
+                                        shape = RoundedCornerShape(LeakRadiusRow),
+                                    )
                                     .padding(horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -959,37 +1050,27 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                                     size = 14.dp,
                                 )
                             }
-                            LeakIconButton(
-                                icon = LeakIcons.RefreshCw,
-                                contentDescription = "Rotate exit",
-                                onClick = { vm.rotateNow() },
-                                enabled = !busy && !connection.busy,
-                                tint = LeakColors.Muted,
-                                iconSize = 18.dp,
-                            )
-                            LeakIconButton(
-                                icon = LeakIcons.Search,
-                                contentDescription = "Search chats",
-                                onClick = { showSearch = true },
-                                tint = LeakColors.Muted,
-                                iconSize = 18.dp,
-                            )
                             val canAct = busy || input.isNotBlank()
                             val sendShape = RoundedCornerShape(LeakRadiusRow)
                             Box(
                                 modifier = Modifier
                                     .size(LeakTapTarget)
+                                    .alpha(if (canAct) 1f else 0.5f)
                                     .clip(sendShape)
                                     .background(if (canAct) LeakColors.Red else LeakColors.SurfaceRaised)
                                     .border(1.dp, if (canAct) LeakColors.Red else LeakColors.Border, sendShape)
-                                    .clickable {
-                                        haptics()
-                                        if (busy) {
-                                            vm.stop()
-                                        } else {
-                                            submitInput()
-                                        }
-                                    },
+                                    .leakPressable(
+                                        onClick = {
+                                            if (busy) {
+                                                vm.stop()
+                                            } else {
+                                                submitInput()
+                                            }
+                                        },
+                                        enabled = canAct,
+                                        role = Role.Button,
+                                        shape = sendShape,
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 LeakIcon(
@@ -1024,6 +1105,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                     onCloseTab = { closeTabWithUndo(it) },
                     onLongPressTab = { menuSession = it },
                 )
+            }
             }
         }
 
@@ -1104,11 +1186,23 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                 },
                 onDelete = {
                     menuSession = null
-                    vm.deleteSession(session.id)
+                    deleteTarget = session
                 },
                 onCloseTab = {
                     menuSession = null
                     closeTabWithUndo(session.id)
+                },
+            )
+        }
+
+        deleteTarget?.let { session ->
+            DeleteSessionDialog(
+                hazeState = hazeState,
+                session = session,
+                onDismiss = { deleteTarget = null },
+                onConfirm = {
+                    vm.deleteSession(session.id)
+                    deleteTarget = null
                 },
             )
         }
@@ -1222,25 +1316,28 @@ private fun TabStrip(
     onLongPressTab: (ChatViewModel.SessionSummary) -> Unit,
 ) {
     val stripShape = RoundedCornerShape(0.dp)
+    val reduceMotion = LocalReduceMotion.current
+    val tabListState = rememberLazyListState()
+    LaunchedEffect(activeId, tabs.size) {
+        val index = tabs.indexOfFirst { it.id == activeId }
+        if (index >= 0) {
+            if (reduceMotion) {
+                tabListState.scrollToItem(index)
+            } else {
+                tabListState.animateScrollToItem(index)
+            }
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (isTop) Modifier.statusBarsPadding() else Modifier)
             .glassPanel(
                 hazeState = hazeState,
                 shape = stripShape,
                 cornerRadius = 0.dp,
-                border = false,
-            )
-            .then(if (isTop) Modifier.statusBarsPadding() else Modifier),
+            ),
     ) {
-        if (!isTop) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(LeakColors.Border),
-            )
-        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1286,31 +1383,38 @@ private fun TabStrip(
                         .height(24.dp)
                         .background(LeakColors.Border),
                 )
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
+                LazyRow(
+                    state = tabListState,
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    tabs.forEachIndexed { index, session ->
-                        if (index > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(20.dp)
-                                    .background(LeakColors.Border.copy(alpha = 0.6f)),
+                    itemsIndexed(tabs, key = { _, session -> session.id }) { index, session ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (index > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .height(20.dp)
+                                        .background(LeakColors.Border.copy(alpha = 0.6f)),
+                                )
+                            }
+                            SessionTab(
+                                session = session,
+                                active = session.id == activeId,
+                                busy = busy,
+                                unread = session.id in unreadIds,
+                                roundTop = isTop,
+                                onClick = {
+                                    if (session.id == activeId) {
+                                        onLongPressTab(session)
+                                    } else {
+                                        onSelectTab(session.id)
+                                    }
+                                },
+                                onLongPress = { onLongPressTab(session) },
+                                onClose = { onCloseTab(session.id) },
                             )
                         }
-                        SessionTab(
-                            session = session,
-                            active = session.id == activeId,
-                            busy = busy,
-                            unread = session.id in unreadIds,
-                            roundTop = isTop,
-                            onSelect = { onSelectTab(session.id) },
-                            onClose = { onCloseTab(session.id) },
-                            onLongPress = { onLongPressTab(session) },
-                        )
                     }
                 }
                 LeakIconButton(
@@ -1320,14 +1424,6 @@ private fun TabStrip(
                     tint = LeakColors.Text,
                 )
             }
-        }
-        if (isTop) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(LeakColors.Border),
-            )
         }
     }
 }
@@ -1339,9 +1435,9 @@ private fun SessionTab(
     busy: Boolean,
     unread: Boolean,
     roundTop: Boolean,
-    onSelect: () -> Unit,
-    onClose: () -> Unit,
+    onClick: () -> Unit,
     onLongPress: () -> Unit,
+    onClose: () -> Unit,
 ) {
     val shape = if (roundTop) {
         RoundedCornerShape(topStart = LeakRadiusTab, topEnd = LeakRadiusTab)
@@ -1357,15 +1453,21 @@ private fun SessionTab(
             .height(LeakTapTarget)
             .clip(shape)
             .background(if (active) LeakColors.Surface.copy(alpha = 0.62f) else Color.Transparent)
-            .combinedClickable(onClick = onSelect, onLongClick = onLongPress),
+            .leakPressable(
+                onClick = onClick,
+                onLongClick = onLongPress,
+                role = Role.Button,
+                onClickLabel = if (active) "Chat actions" else "Open chat",
+                onLongClickLabel = "Chat actions",
+                shape = shape,
+            ),
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxHeight()
+                    .height(LeakTapTarget)
                     .padding(start = 10.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1401,19 +1503,13 @@ private fun SessionTab(
                     modifier = Modifier.widthIn(max = 140.dp),
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(LeakTapTarget)
-                    .clickable(onClick = onClose),
-                contentAlignment = Alignment.Center,
-            ) {
-                LeakIcon(
-                    icon = LeakIcons.X,
-                    contentDescription = "Close tab ${session.title}",
-                    tint = if (active) LeakColors.RedText else LeakColors.Muted,
-                    size = 14.dp,
-                )
-            }
+            LeakIconButton(
+                icon = LeakIcons.X,
+                contentDescription = "Close tab ${session.title}",
+                onClick = onClose,
+                tint = if (active) LeakColors.RedText else LeakColors.Muted,
+                iconSize = 14.dp,
+            )
         }
         if (active) {
             Box(
@@ -1515,7 +1611,11 @@ private fun SessionDrawer(
                     .clip(searchShape)
                     .background(LeakColors.SurfaceRaised, searchShape)
                     .border(1.dp, LeakColors.Border, searchShape)
-                    .clickable { onOpenSearch() }
+                    .leakPressable(
+                        onClick = onOpenSearch,
+                        role = Role.Button,
+                        shape = searchShape,
+                    )
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1600,7 +1700,7 @@ private fun SessionDrawer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = LeakTapTarget)
-                    .clickable { onOpenSettings() }
+                    .leakPressable(onClick = onOpenSettings, role = Role.Button)
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1639,9 +1739,15 @@ private fun DrawerSessionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
+            .height(LeakTapTarget)
             .background(if (session.active) LeakColors.RedTint else Color.Transparent)
-            .combinedClickable(onClick = onSelect, onLongClick = onMenu),
+            .leakPressable(
+                onClick = onSelect,
+                onLongClick = onMenu,
+                role = Role.Button,
+                onClickLabel = "Open chat",
+                onLongClickLabel = "Chat actions",
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -1650,69 +1756,59 @@ private fun DrawerSessionRow(
                 .fillMaxHeight()
                 .background(if (session.active) LeakColors.Red else Color.Transparent),
         )
-        Column(
+        Row(
             modifier = Modifier
                 .weight(1f)
-                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(start = 10.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (pinned) {
-                    LeakIcon(
-                        icon = LeakIcons.Pin,
-                        contentDescription = "Pinned",
-                        tint = LeakColors.Muted,
-                        size = 12.dp,
-                    )
-                }
-                if (session.hasError) {
-                    LeakIcon(
-                        icon = LeakIcons.CircleX,
-                        contentDescription = "Last reply failed",
-                        tint = LeakColors.RedText,
-                        size = 13.dp,
-                    )
-                } else if (unread) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .background(LeakColors.Red, CircleShape),
-                    )
-                }
-                Text(
-                    text = session.title.ifBlank { "New chat" },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LeakColors.Text,
-                    fontWeight = if (session.active) FontWeight.Bold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+            if (session.hasError) {
+                LeakIcon(
+                    icon = LeakIcons.CircleX,
+                    contentDescription = "Last reply failed",
+                    tint = LeakColors.RedText,
+                    size = 14.dp,
+                )
+            } else if (unread) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(LeakColors.Red, CircleShape),
+                )
+            }
+            if (pinned) {
+                LeakIcon(
+                    icon = LeakIcons.Pin,
+                    contentDescription = "Pinned",
+                    tint = LeakColors.Muted,
+                    size = 12.dp,
                 )
             }
             Text(
-                text = if (session.active) "$time · current" else time,
-                style = MaterialTheme.typography.labelSmall,
-                color = LeakColors.Muted,
+                text = session.title.ifBlank { "New chat" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = LeakColors.Text,
+                fontWeight = if (session.active) FontWeight.Bold else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
         }
-        Box(
-            modifier = Modifier
-                .size(LeakTapTarget)
-                .clickable(onClick = onMenu),
-            contentAlignment = Alignment.Center,
-        ) {
-            LeakIcon(
-                icon = LeakIcons.Ellipsis,
-                contentDescription = "Chat actions",
-                tint = LeakColors.Muted,
-                size = 18.dp,
-            )
-        }
+        Text(
+            text = time,
+            style = MaterialTheme.typography.labelSmall,
+            color = LeakColors.Muted,
+            maxLines = 1,
+            modifier = Modifier.padding(start = 4.dp, end = 2.dp),
+        )
+        LeakIconButton(
+            icon = LeakIcons.Ellipsis,
+            contentDescription = "Chat actions",
+            onClick = onMenu,
+            tint = LeakColors.Muted,
+            iconSize = 18.dp,
+        )
     }
 }
 
@@ -1876,7 +1972,7 @@ private fun ModelSheet(
         ) {
             Text(
                 text = if (initial.isFree) {
-                    "Current: ${FreeModels.label(initial.modelId)} · Free, no API key"
+                    "Current: ${FreeModels.label(initial.modelId)} · free, no api key"
                 } else {
                     "Current: ${initial.modelId} · ${initial.baseUrl}"
                 },
@@ -1952,7 +2048,7 @@ private fun ModelSheet(
                 }
             }
 
-            SectionLabel(text = "Free · no API key (${freeModels.size})")
+            SectionLabel(text = "Free models · no api key (${freeModels.size})")
             if (freeModels.isEmpty()) {
                 Text(
                     text = "No free models match this search.",
@@ -2062,7 +2158,12 @@ private fun CatalogModelRow(
             modifier = Modifier
                 .weight(1f)
                 .heightIn(min = LeakTapTarget)
-                .clickable { onSelect(baseUrl, model.id) }
+                .leakPressable(
+                    onClick = { onSelect(baseUrl, model.id) },
+                    role = Role.Button,
+                    onClickLabel = "Select ${model.label}",
+                    shape = RoundedCornerShape(LeakRadiusRow),
+                )
                 .padding(end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2116,7 +2217,7 @@ private fun CatalogModelRow(
 @Composable
 private fun FreeTag() {
     Text(
-        text = "Free",
+        text = "free",
         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
         color = LeakColors.Success,
         modifier = Modifier
@@ -2129,9 +2230,17 @@ private fun FreeTag() {
 private fun SlashPanel(
     hazeState: HazeState?,
     commands: List<SlashCommand>,
+    selectedIndex: Int,
     onCommand: (String) -> Unit,
 ) {
-    val haptic = rememberTapHaptic()
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val reduceMotion = LocalReduceMotion.current
+    LaunchedEffect(selectedIndex, commands.size) {
+        val target = (26 + (selectedIndex + 1) * 48 - 288).coerceAtLeast(0)
+        val px = with(density) { target.dp.roundToPx() }
+        if (reduceMotion) scrollState.scrollTo(px) else scrollState.animateScrollTo(px)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2141,22 +2250,25 @@ private fun SlashPanel(
                 cornerRadius = LeakRadius,
             )
             .heightIn(max = 288.dp)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(vertical = 4.dp),
     ) {
         SectionLabel(
             text = "Commands",
             modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp),
         )
-        commands.forEach { command ->
+        commands.forEachIndexed { index, command ->
+            val selected = index == selectedIndex
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = LeakTapTarget)
-                    .clickable {
-                        haptic()
-                        onCommand(command.command)
-                    }
+                    .background(if (selected) LeakColors.RedTint else Color.Transparent)
+                    .leakPressable(
+                        onClick = { onCommand(command.command) },
+                        role = Role.Button,
+                        onClickLabel = "${command.command} ${command.description}",
+                    )
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2164,18 +2276,18 @@ private fun SlashPanel(
                 LeakIcon(
                     icon = command.icon,
                     contentDescription = null,
-                    tint = LeakColors.RedText,
+                    tint = if (selected) LeakColors.RedText else LeakColors.Muted,
                     size = 16.dp,
                 )
                 Text(
                     text = command.command,
                     style = MaterialTheme.typography.labelLarge,
-                    color = LeakColors.RedText,
+                    color = if (selected) LeakColors.RedText else LeakColors.Text,
                 )
                 Text(
                     text = command.description,
                     style = MaterialTheme.typography.labelSmall,
-                    color = LeakColors.Muted,
+                    color = if (selected) LeakColors.RedText else LeakColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -2199,7 +2311,12 @@ private fun JumpToLatest(
                 shape = shape,
                 cornerRadius = LeakRadius,
             )
-            .clickable(onClick = onClick)
+            .leakPressable(
+                onClick = onClick,
+                role = Role.Button,
+                onClickLabel = "Jump to latest message",
+                shape = shape,
+            )
             .padding(horizontal = 12.dp)
             .heightIn(min = LeakTapTarget),
         verticalAlignment = Alignment.CenterVertically,
@@ -2302,7 +2419,6 @@ private fun EmptyChat(
     busy: Boolean,
     onStarter: (String) -> Unit,
 ) {
-    val haptic = rememberTapHaptic()
     val shape = RoundedCornerShape(LeakRadiusRow)
     Column(
         modifier = Modifier
@@ -2329,10 +2445,13 @@ private fun EmptyChat(
                     .clip(shape)
                     .background(LeakColors.Surface)
                     .glassBorder(cornerRadius = LeakRadiusRow)
-                    .clickable(enabled = !busy) {
-                        haptic()
-                        onStarter(prompt)
-                    }
+                    .leakPressable(
+                        onClick = { onStarter(prompt) },
+                        enabled = !busy,
+                        role = Role.Button,
+                        onClickLabel = "Start chat: $prompt",
+                        shape = shape,
+                    )
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2367,7 +2486,12 @@ private fun UserBubble(
             .clip(shape)
             .background(LeakColors.UserSurface)
             .glassBorder(cornerRadius = LeakRadiusRow)
-            .combinedClickable(onClick = {}, onLongClick = onLongPress),
+            .leakPressable(
+                onClick = {},
+                onLongClick = onLongPress,
+                onLongClickLabel = "Message actions",
+                shape = shape,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -2396,7 +2520,11 @@ private fun AssistantReply(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = {}, onLongClick = onLongPress),
+            .leakPressable(
+                onClick = {},
+                onLongClick = onLongPress,
+                onLongClickLabel = "Message actions",
+            ),
     ) {
         RichMessage(
             text = item.text,
@@ -2450,22 +2578,21 @@ private fun ThinkingRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = LeakTapTarget)
-                .clickable(enabled = item.text.isNotBlank()) { expanded = !expanded }
+                .leakPressable(
+                    onClick = { expanded = !expanded },
+                    enabled = item.text.isNotBlank(),
+                    role = Role.Button,
+                    onClickLabel = if (bodyVisible) "Hide thinking" else "Show thinking",
+                )
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            LeakIcon(
-                icon = if (bodyVisible) LeakIcons.ChevronDown else LeakIcons.ChevronRight,
-                contentDescription = if (bodyVisible) "Hide thinking" else "Show thinking",
-                tint = LeakColors.Muted,
-                size = 16.dp,
-            )
             if (showLights && live) {
                 ThinkingLights(enabled = true)
             }
             Text(
-                text = "Thinking",
+                text = "> Thinking",
                 style = MaterialTheme.typography.labelLarge,
                 color = LeakColors.Muted,
             )
@@ -2565,29 +2692,35 @@ private fun SessionActionSheet(
         ) {
             SheetAction(
                 icon = LeakIcons.Pin,
-                label = if (pinned) "Unpin from top" else "Pin to top",
+                label = if (pinned) "Unpin" else "Pin",
                 onClick = onPin,
+            )
+            SheetAction(
+                icon = LeakIcons.X,
+                label = "Close others",
+                onClick = onCloseOthers,
+            )
+            SheetAction(
+                icon = LeakIcons.Share2,
+                label = "Share",
+                onClick = onShare,
+            )
+            SheetAction(
+                icon = LeakIcons.RotateCcw,
+                label = "Clear",
+                tint = LeakColors.Warning,
+                onClick = onClear,
+            )
+            SheetAction(
+                icon = LeakIcons.Trash2,
+                label = "Delete",
+                tint = LeakColors.RedText,
+                onClick = onDelete,
             )
             SheetAction(
                 icon = LeakIcons.Pencil,
                 label = "Rename",
                 onClick = onRename,
-            )
-            SheetAction(
-                icon = LeakIcons.Share2,
-                label = "Share transcript",
-                onClick = onShare,
-            )
-            SheetAction(
-                icon = LeakIcons.PanelLeft,
-                label = "Close other tabs",
-                onClick = onCloseOthers,
-            )
-            SheetAction(
-                icon = LeakIcons.RotateCcw,
-                label = "Clear chat",
-                tint = LeakColors.Warning,
-                onClick = onClear,
             )
             if (isOpenTab) {
                 SheetAction(
@@ -2596,12 +2729,6 @@ private fun SessionActionSheet(
                     onClick = onCloseTab,
                 )
             }
-            SheetAction(
-                icon = LeakIcons.Trash2,
-                label = "Delete chat",
-                tint = LeakColors.RedText,
-                onClick = onDelete,
-            )
         }
     }
 }
@@ -2613,15 +2740,15 @@ private fun SheetAction(
     onClick: () -> Unit,
     tint: Color = LeakColors.Text,
 ) {
-    val haptic = rememberTapHaptic()
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = LeakTapTarget)
-            .clickable {
-                haptic()
-                onClick()
-            }
+            .leakPressable(
+                onClick = onClick,
+                role = Role.Button,
+                shape = RoundedCornerShape(LeakRadiusRow),
+            )
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2636,6 +2763,41 @@ private fun SheetAction(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = tint,
+        )
+    }
+}
+
+@Composable
+private fun DeleteSessionDialog(
+    hazeState: HazeState?,
+    session: ChatViewModel.SessionSummary,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    LeakDialog(
+        hazeState = hazeState,
+        onDismiss = onDismiss,
+        title = "Delete chat",
+        icon = LeakIcons.Trash2,
+        actions = {
+            LeakButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                style = LeakButtonStyle.Ghost,
+                compact = true,
+            )
+            LeakButton(
+                text = "Delete",
+                onClick = onConfirm,
+                style = LeakButtonStyle.Danger,
+                compact = true,
+            )
+        },
+    ) {
+        Text(
+            text = "Delete \"${session.title.ifBlank { "New chat" }}\" and its messages? This cannot be undone.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = LeakColors.Text,
         )
     }
 }
@@ -2768,9 +2930,7 @@ private fun dayLabel(timestamp: Long): String {
     return when {
         diffDays == 0L -> "Today"
         diffDays == 1L -> "Yesterday"
-        today.get(Calendar.YEAR) == day.get(Calendar.YEAR) ->
-            SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(timestamp))
-        else -> SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(timestamp))
+        else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(timestamp))
     }
 }
 
@@ -2789,10 +2949,14 @@ private fun sessionTimeLabel(timestamp: Long, now: Long): String {
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
     }
-    return if (day.timeInMillis == today.timeInMillis) {
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp))
-    } else {
-        SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(timestamp))
+    val diffDays = (today.timeInMillis - day.timeInMillis) / 86_400_000L
+    val diff = now - timestamp
+    return when {
+        diff in 0 until 60_000L -> "now"
+        diff in 60_000L until 3_600_000L -> "${diff / 60_000L}m"
+        diffDays == 0L -> "${(diff / 3_600_000L).coerceAtLeast(1L)}h"
+        diffDays == 1L -> "Yesterday"
+        else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(timestamp))
     }
 }
 

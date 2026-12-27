@@ -1971,9 +1971,9 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 val free = providerIsFree(event.providerId)
                 recordDecision("hold $label")
                 _status.value = if (free) {
-                    "Free usage limit on $label — auto-retry in $remaining (tap X to cancel)"
+                    "Free usage limit on $label - auto-retry in $remaining (tap stop to cancel)"
                 } else {
-                    "Usage limit on $label — auto-retry in $remaining (tap X to cancel)"
+                    "Usage limit on $label - auto-retry in $remaining (tap stop to cancel)"
                 }
                 val notice = buildString {
                     if (free) {
@@ -1986,11 +1986,11 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                     }
                     if (free) {
                         append(
-                            " To skip the wait, allow WARP VPN and start the lane in Settings > Connection & recovery, " +
-                                "or add your own provider/API key in Settings > Models & provider.",
+                            " To skip the wait, allow WARP VPN and start the lane in Settings > Engine & recovery, " +
+                                "or add your own provider/API key in Settings > Providers.",
                         )
                     }
-                    append(" Tap the X button next to the input to cancel this wait.")
+                    append(" Tap the stop button next to the input to cancel this wait.")
                 }
                 val existing = holdNoticeId
                 if (existing == null) {
@@ -2005,27 +2005,27 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             is TurnEvent.Failover -> {
                 recordStrike("failover -> ${providerLabel(event.to)}")
                 _status.value =
-                    "Switched provider: ${event.from?.let(::providerLabel) ?: "?"} → ${providerLabel(event.to)}"
+                    "Switched provider: ${event.from?.let(::providerLabel) ?: "?"} to ${providerLabel(event.to)}"
             }
             is TurnEvent.Rotating -> {
                 lockoutStore.record(if (providerIsFree(event.providerId)) "free-limit" else "usage_limit")
                 recordStrike("rotating exit")
                 lastRotationFailure = null
-                _status.value = "Exit metered on ${providerLabel(event.providerId)} — rotating exit…"
+                _status.value = "Exit metered on ${providerLabel(event.providerId)} - rotating exit…"
             }
             is TurnEvent.Rotated -> {
                 lastRotationFailure = null
                 recordRepair("rotated -> ${event.egressIp ?: "?"}")
-                _status.value = "New exit ${event.egressIp ?: "?"} — retrying ${providerLabel(event.providerId)}"
+                _status.value = "New exit ${event.egressIp ?: "?"} - retrying ${providerLabel(event.providerId)}"
             }
             is TurnEvent.RotateFailed -> {
                 lastRotationFailure = event.message
                 recordStrike("rotation failed: ${event.message}")
-                _status.value = "Rotation failed (${event.message}) — falling back"
+                _status.value = "Rotation failed (${event.message}) - falling back"
             }
             is TurnEvent.RouteRestored -> {
                 recordDecision("route restored direct")
-                _status.value = "Proxy exit failed — back on direct connection, retrying ${providerLabel(event.providerId)}"
+                _status.value = "Proxy exit failed - back on direct connection, retrying ${providerLabel(event.providerId)}"
             }
             is TurnEvent.Compacting -> {
                 recordDecision("compacting")
@@ -2033,14 +2033,14 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             }
             is TurnEvent.Compacted -> {
                 recordRepair("compacted (${event.dropped} dropped)")
-                _status.value = "Compacted conversation (trimmed ${event.dropped} older messages) — retrying"
+                _status.value = "Compacted conversation (trimmed ${event.dropped} older messages) - retrying"
             }
             is TurnEvent.ContinuationNeeded -> {
                 val u = _unlimited.value
                 if (u.master && u.autoContinue) {
                     autoContinuePending = true
                     _status.value =
-                        "Output limit reached — sending continue (${autoContinueCount + 1}/$MAX_AUTO_CONTINUES)"
+                        "Output limit reached - sending continue (${autoContinueCount + 1}/$MAX_AUTO_CONTINUES)"
                 }
             }
             is TurnEvent.Finished -> {
@@ -2062,7 +2062,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                     autoContinueCount++
                     recordRepair("auto-continue $autoContinueCount/$MAX_AUTO_CONTINUES")
                     _status.value =
-                        "Output limit reached — continuing (${autoContinueCount}/$MAX_AUTO_CONTINUES)"
+                        "Output limit reached - continuing (${autoContinueCount}/$MAX_AUTO_CONTINUES)"
                     persistCurrent()
                     autoContinueJob?.cancel()
                     autoContinueJob = viewModelScope.launch {
@@ -2092,7 +2092,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 dropEmptyReply(assistantId)
                 dropThinking()
                 val msg = when (event.reason) {
-                    BlockReason.NeedsAuth -> "Provider rejected the API key (401/403). Fix it in Settings → Models & provider."
+                    BlockReason.NeedsAuth -> "Provider rejected the API key (401/403). Fix it in Settings > Providers."
                     BlockReason.PolicyRefusal -> "The model refused this request."
                     BlockReason.NoProviders -> "No providers configured."
                 }
@@ -2116,19 +2116,19 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 val auto = maybeScheduleAutoResume(wall)
                 if (!auto) {
                     val msg = when (wall) {
-                        is Wall.Clock -> "Provider still rate limited — try again shortly."
+                        is Wall.Clock -> "Provider still rate limited - try again shortly."
                         Wall.Size -> "Conversation is too large for this model's context window."
                         is Wall.Down -> buildString {
                             append("Send failed: provider unavailable")
                             if (wall.status > 0) append(" (HTTP ${wall.status})")
-                            wall.detail?.takeIf { it.isNotBlank() }?.let { append(" — $it") }
+                            wall.detail?.takeIf { it.isNotBlank() }?.let { append(" - $it") }
                         }
                         Wall.Unauthorized -> "Send failed: provider rejected the API key (401/403)."
-                        is Wall.Policy -> "Send failed: request refused — ${wall.message}"
+                        is Wall.Policy -> "Send failed: request refused - ${wall.message}"
                         is Wall.Fatal -> {
                             val cause = wall.cause
                             val detail = cause?.message?.takeIf { it.isNotBlank() } ?: cause?.javaClass?.simpleName
-                            "Send failed: unexpected error" + (detail?.let { " — $it" } ?: "")
+                            "Send failed: unexpected error" + (detail?.let { " - $it" } ?: "")
                         }
                     }
                     append(Kind.ERROR, msg)

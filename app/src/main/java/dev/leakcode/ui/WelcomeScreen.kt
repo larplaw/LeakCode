@@ -42,7 +42,7 @@ import dev.leakcode.ui.theme.LeakWordmark
 import dev.leakcode.ui.theme.SectionLabel
 import dev.leakcode.ui.theme.glassBorder
 import dev.leakcode.ui.theme.leakBackdrop
-import dev.leakcode.ui.theme.rememberTapHaptic
+import dev.leakcode.ui.theme.leakPressable
 
 /**
  * First-launch card. Dark canvas with static red glows, the lowercase
@@ -54,7 +54,6 @@ fun WelcomeScreen(
     onContinue: () -> Unit,
     onOpenCommunity: () -> Unit = {},
 ) {
-    val haptic = rememberTapHaptic()
     val panelShape = RoundedCornerShape(LeakRadius)
     val linkShape = RoundedCornerShape(LeakRadiusRow)
 
@@ -107,10 +106,7 @@ fun WelcomeScreen(
                 Spacer(Modifier.height(22.dp))
                 LeakButton(
                     text = "Continue",
-                    onClick = {
-                        haptic()
-                        onContinue()
-                    },
+                    onClick = onContinue,
                     modifier = Modifier.fillMaxWidth(),
                     style = LeakButtonStyle.Primary,
                     icon = LeakIcons.ArrowRight,
@@ -124,10 +120,11 @@ fun WelcomeScreen(
                         .clip(linkShape)
                         .background(LeakColors.SurfaceRaised, linkShape)
                         .border(1.dp, LeakColors.Border, linkShape)
-                        .clickable {
-                            haptic()
-                            onOpenCommunity()
-                        }
+                        .leakPressable(
+                            onClick = onOpenCommunity,
+                            role = androidx.compose.ui.semantics.Role.Button,
+                            shape = linkShape,
+                        )
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
