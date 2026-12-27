@@ -10,3 +10,6 @@
 .externalNativeBuild
 .cxx
 branding/out/
+
+__pycache__/
+*.pyc
