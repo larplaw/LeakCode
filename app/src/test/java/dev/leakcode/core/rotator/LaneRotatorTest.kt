@@ -212,7 +212,7 @@ class LaneRotatorTest {
         }
         installDispatcher(bridge) { mode ->
             when (mode) {
-                "custom" -> if (bridge.customProxy == "10.0.0.1:1080") "104.29.1.1" else "104.29.2.2"
+                "custom" -> if (bridge.customProxy == "10.0.0.1:1080") "104.29.1.1" else "104.30.2.2"
                 else -> "104.28.10.1"
             }
         }
@@ -225,7 +225,7 @@ class LaneRotatorTest {
 
         val second = rotator.rotate()
         assertTrue(second.ok)
-        assertEquals("104.29.2.2", second.ip)
+        assertEquals("104.30.2.2", second.ip)
         assertEquals("lane:custom", second.proxy)
         assertEquals(listOf("10.0.0.1:1080", "10.0.0.2:1080"), bridge.appliedProxies)
         assertNotNull(rotator.route.egress)
