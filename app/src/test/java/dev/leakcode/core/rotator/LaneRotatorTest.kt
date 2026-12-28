@@ -229,6 +229,7 @@ class LaneRotatorTest {
         assertEquals("lane:custom", second.proxy)
         assertEquals(listOf("10.0.0.1:1080", "10.0.0.2:1080"), bridge.appliedProxies)
         assertNotNull(rotator.route.egress)
+        Unit
     }
 
     @Test fun `fresh warp can be disabled and clearBurned lets an exit return`() = runBlocking {

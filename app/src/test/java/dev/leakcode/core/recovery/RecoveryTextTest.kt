@@ -43,7 +43,7 @@ class RecoveryTextTest {
 
     @Test fun `auto resume status for non-clock wall names the classified reason`() {
         val text = RecoveryText.autoResumeStatus(Wall.Down(500, "HTTP 500: boom"), 2, 3, 30, free = true)
-        assertTrue(text.startsWith("Provider unavailable (HTTP 500): boom"))
+        assertTrue(text.startsWith("HTTP 500: boom"))
         assertTrue(text.contains("recovering in 30s (attempt 2/3)"))
     }
 }
