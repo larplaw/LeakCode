@@ -150,6 +150,7 @@ import dev.leakcode.ui.theme.LeakIcon
 import dev.leakcode.ui.theme.LeakIconButton
 import dev.leakcode.ui.theme.LeakIcons
 import dev.leakcode.ui.theme.LeakRadius
+import dev.leakcode.ui.theme.LeakRadiusNav
 import dev.leakcode.ui.theme.LeakRadiusRow
 import dev.leakcode.ui.theme.LeakRadiusTab
 import dev.leakcode.ui.theme.LeakSpinner

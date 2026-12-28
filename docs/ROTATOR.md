@@ -196,7 +196,12 @@ compressed IPv6), proxy line normalisation, dedupe/cap, and burn expiry/cap.
 direct + hold/failover, dead-proxy `Down` → direct restore + same-provider retry,
 and direct `Down` not retrying the same provider.
 `OpenAiCompatAdapterTest` covers keyless Free requests (no `Authorization`
-header), proof walls, and prompt cancellation of a slow SSE stream.
+header), proof walls, 200 JSON/SSE error payloads classified as quota/clock or
+server failures, and prompt cancellation of a slow SSE stream.
+`LaneRotatorTest` covers typed lane-start and WARP failures, aggregation of the
+whole ladder, custom pool round-robin, and the `VPN_CONSENT` vs
+`LANE_UNAVAILABLE` distinction. `RecoveryTextTest` covers hold/auto-resume
+wording and `CustomProxyPoolTest` covers pool parsing.
 `EngineGateTest` and `WarpConfigTest` cover companion-first pairing and
 multi-package WARP inclusion. `WebUiHttpTest`, `QrSetupTest`,
 `UpdateCheckerTest` and `DisplayPolicyTest` cover the V2 local surfaces.
