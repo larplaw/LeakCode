@@ -22,6 +22,7 @@ import dev.leakcode.core.agent.TurnRunner
 import dev.leakcode.core.compact.HistoryCompactor
 import dev.leakcode.core.egress.AssetStager
 import dev.leakcode.core.egress.CompanionLane
+import dev.leakcode.core.egress.CustomProxyPool
 import dev.leakcode.core.egress.EngineGate
 import dev.leakcode.core.egress.EgressMode
 import dev.leakcode.core.egress.LaneManager
@@ -44,9 +45,12 @@ import dev.leakcode.core.recovery.HealthPool
 import dev.leakcode.core.recovery.LockoutStore
 import dev.leakcode.core.recovery.RecoveryConfig
 import dev.leakcode.core.recovery.RecoveryEngine
+import dev.leakcode.core.recovery.RecoveryText
 import dev.leakcode.core.recovery.Wall
 import dev.leakcode.core.recovery.WallCore
 import dev.leakcode.core.rotator.LaneRotator
+import dev.leakcode.core.rotator.RotateFailure
+import dev.leakcode.core.rotator.RotationGuidance
 import dev.leakcode.core.session.ConversationStore
 import dev.leakcode.core.session.SessionArchive
 import dev.leakcode.core.session.StoredItem
@@ -321,7 +325,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     val vpnConsentEvent: StateFlow<Intent?> = _vpnConsentEvent.asStateFlow()
 
     private val warp = WarpController(app)
-    private val laneManager = LaneManager(app, warp) { customModeFromSettings() }
+    private val laneManager = LaneManager(app, warp) { customModesFromSettings() }
 
     private val baseClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -365,6 +369,8 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     private var holdNoticeId: Long? = null
     /** Last exit-rotation failure in this turn, folded into the hold explanation. */
     private var lastRotationFailure: String? = null
+    /** Typed cause of [lastRotationFailure], used to show the right next step. */
+    private var lastRotationFailureKind: RotateFailure? = null
 
     /** Local loopback dashboard hub; snapshots read state without secrets. */
     private val webUiHub = object : WebUiHub {
@@ -1027,17 +1033,15 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun effectiveRotationOn(): Boolean = _unlimited.value.master && _unlimited.value.rotateOnLimit
 
-    private fun customModeFromSettings(): EgressMode? {
+    /**
+     * Custom proxy pool. The lane writes one custom_proxy per egress_mode.json,
+     * so comma/newline/semicolon separated entries become a round-robin pool in
+     * LaneRotator (same idea as openhop's custom_proxy_index.txt).
+     */
+    private fun customModesFromSettings(): List<EgressMode> {
         val u = _unlimited.value
-        if (!u.master) return null
-        val proxy = u.customProxy.trim()
-        if (proxy.isEmpty()) return null
-        return EgressMode(
-            mode = EgressMode.MODE_CUSTOM,
-            warpScope = EgressMode.SCOPE_ISOLATED,
-            customProxy = proxy,
-            customType = u.customType,
-        )
+        if (!u.master) return emptyList()
+        return CustomProxyPool.parse(u.customProxy, u.customType)
     }
 
     private fun selectedMode(): EgressMode {
@@ -1369,8 +1373,11 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 if (!TermuxRelay.installed(app)) return@withConnBusy "Install the lane companion or Termux first."
                 if (!TermuxRelay.permissionGranted(app)) return@withConnBusy "Grant Termux RUN_COMMAND permission first."
             }
-            if (!laneManager.ensureLane()) {
-                "Lane did not start. ${if (companion) "Retry, or open Termux once." else "Open Termux once, run the copied enable command if needed, then retry."}"
+            val started = laneManager.ensureLane()
+            if (!started.ok) {
+                started.message.ifBlank {
+                    "Lane did not start. ${if (companion) "Retry, or open Termux once." else "Open Termux once, run the copied enable command if needed, then retry."}"
+                }
             } else {
                 laneManager.applyMode(selectedMode())
                 val eg = if (effectiveRotationOn()) rotator.activateLane() else null
@@ -1418,8 +1425,11 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             return "Allow the WARP VPN consent dialog first."
         }
         _connection.value = _connection.value.copy(message = "Starting the lane engine...")
-        if (!laneManager.ensureLane()) {
-            return "Lane did not answer. ${if (companion) "Retry the engine start." else "Paste the one-line command in Termux, then come back and retry."}"
+        val started = laneManager.ensureLane()
+        if (!started.ok) {
+            return started.message.ifBlank {
+                "Lane did not answer. ${if (companion) "Retry the engine start." else "Paste the one-line command in Termux, then come back and retry."}"
+            }
         }
         _connection.value = _connection.value.copy(message = "Applying ${mode.mode} lane mode...")
         if (!laneManager.applyMode(mode)) return "Could not apply ${mode.mode} lane mode."
@@ -1443,6 +1453,9 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         autoContinueJob?.cancel()
         autoContinueJob = null
         autoContinuePending = false
+        clearHoldNotice()
+        lastRotationFailure = null
+        lastRotationFailureKind = null
         val cleared = lockoutStore.clearAll()
         recordDecision("lockout cleared")
         viewModelScope.launch {
@@ -1721,14 +1734,32 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         autoResumeJob?.cancel()
         autoResumeJob = null
         lastRotationFailure = null
+        lastRotationFailureKind = null
         clearHoldNotice()
     }
 
-    /** Removes the transient long-hold explanation once the turn moves on. */
+    /** Removes the transient long-hold/auto-resume explanation once the turn moves on. */
     private fun clearHoldNotice() {
         val id = holdNoticeId ?: return
         holdNoticeId = null
         _items.value = _items.value.filterNot { it.id == id }
+    }
+
+    /** Inserts or updates the single explanation bubble for holds and auto-resume. */
+    private fun updateHoldNotice(text: String) {
+        val existing = holdNoticeId
+        if (existing == null) {
+            holdNoticeId = append(Kind.ERROR, text)
+        } else {
+            _items.value = _items.value.map { item ->
+                if (item.id == existing) item.copy(text = text) else item
+            }
+        }
+    }
+
+    private fun rotationActionHint(): String {
+        val hint = RotationGuidance.action(lastRotationFailureKind)
+        return hint.ifBlank { "Tap retry, or check Settings > Engine & recovery." }
     }
 
     private fun providerIsFree(id: String?): Boolean {
@@ -1764,28 +1795,77 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         val attemptNumber = autoResumeAttempt
         val delayMs = WallCore.freeWallLadderMs(rung)
         val secs = (delayMs / 1000).coerceAtLeast(1)
-        recordDecision("auto-resume in ${secs}s (attempt $attemptNumber/$MAX_AUTO_RESUMES)")
+        val free = providerIsFree(null)
+        val reason = if (free && wall is Wall.Clock) {
+            "Free usage limit reached"
+        } else {
+            RecoveryText.wallSummary(wall)
+        }
+        recordDecision("auto-resume in ${secs}s (attempt $attemptNumber/$MAX_AUTO_RESUMES): $reason")
         autoResumeJob?.cancel()
         autoResumeJob = viewModelScope.launch {
-            _status.value = "Recovering in ${secs}s (attempt $attemptNumber/$MAX_AUTO_RESUMES)…"
+            _status.value = RecoveryText.autoResumeStatus(wall, attemptNumber, MAX_AUTO_RESUMES, secs, free)
+            updateHoldNotice(
+                "$reason. Auto-resume in ${secs}s (attempt $attemptNumber/$MAX_AUTO_RESUMES). " +
+                    "Exit rotation runs first when enabled.",
+            )
+            persistCurrent()
             delay(delayMs)
             autoResumeJob = null
             if (_busy.value || activeAssistantId != null) return@launch
             lockoutStore.clearAll()
             recordRepair("auto-resume $attemptNumber/$MAX_AUTO_RESUMES")
             runCatching { laneManager.clearLockout() }
-            if (effectiveRotationOn() && runCatching { laneManager.status() }.getOrNull()?.ok == true) {
+            var rotationNote = ""
+            var rotationHint = ""
+            if (effectiveRotationOn()) {
                 _status.value = "Rotating exit for recovery (attempt $attemptNumber/$MAX_AUTO_RESUMES)…"
-                val res = runCatching { rotator.rotate() }.getOrNull()
-                if (res != null && res.ok && !res.ip.isNullOrBlank()) {
-                    _connection.value = _connection.value.copy(exitIp = res.ip)
-                    recordDecision("auto-resume rotated -> ${res.ip}")
+                val outcome = runCatching { rotator.rotate() }
+                val res = outcome.getOrNull()
+                val error = outcome.exceptionOrNull()
+                when {
+                    error != null -> {
+                        val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+                        lastRotationFailure = "rotation error: $detail"
+                        lastRotationFailureKind = RotateFailure.NO_CLEAN_EXIT
+                        rotationHint = rotationActionHint()
+                        rotationNote = "Exit rotation failed: ${lastRotationFailure}."
+                        recordStrike("auto-resume $lastRotationFailure")
+                    }
+                    res != null && res.ok && !res.ip.isNullOrBlank() -> {
+                        lastRotationFailure = null
+                        lastRotationFailureKind = null
+                        _connection.value = _connection.value.copy(exitIp = res.ip)
+                        recordDecision("auto-resume rotated -> ${res.ip}")
+                        rotationNote = "New exit ${res.ip} via ${res.proxy ?: "lane"}."
+                    }
+                    else -> {
+                        val message = res?.message?.takeIf { it.isNotBlank() } ?: "no clean exit"
+                        lastRotationFailure = message
+                        lastRotationFailureKind = res?.failure?.takeIf { it != RotateFailure.NONE }
+                            ?: RotateFailure.NO_CLEAN_EXIT
+                        rotationHint = rotationActionHint()
+                        rotationNote = "Exit rotation failed: $message."
+                        recordStrike("auto-resume rotation failed: $message")
+                    }
                 }
+            } else {
+                rotationNote = "Exit rotation is off."
             }
+            updateHoldNotice(
+                buildString {
+                    append(reason)
+                    append(". ")
+                    if (rotationNote.isNotBlank()) append(rotationNote).append(' ')
+                    if (rotationHint.isNotBlank()) append(rotationHint).append(' ')
+                    append("Sending continue (attempt $attemptNumber/$MAX_AUTO_RESUMES).")
+                },
+            )
             _status.value = null
             append(Kind.USER, AUTO_CONTINUE_PROMPT)
             persistCurrent()
-            startTurn()
+            // Keep the explanation bubble visible until the next reply starts.
+            startTurn(keepNotice = true)
         }
         return true
     }
@@ -1802,10 +1882,11 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         startTurn()
     }
 
-    private fun startTurn() {
+    private fun startTurn(keepNotice: Boolean = false) {
         val form = _form.value
-        clearHoldNotice()
-        lastRotationFailure = null
+        if (!keepNotice) clearHoldNotice()
+        // Keep lastRotationFailure across auto-resume so a repeat failure still
+        // explains why the previous rotation did not happen.
         thinkingId = null
         val assistantId = append(Kind.ASSISTANT, "")
         _busy.value = true
@@ -1959,6 +2040,8 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         when (event) {
             is TurnEvent.TextDelta -> {
                 clearHoldNotice()
+                lastRotationFailure = null
+                lastRotationFailureKind = null
                 if (_latencyMs.value == null && sendStartedAt > 0L) {
                     _latencyMs.value = (System.currentTimeMillis() - sendStartedAt).toInt().coerceAtLeast(0)
                 }
@@ -1983,6 +2066,8 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                     }
                     lastRotationFailure?.takeIf { it.isNotBlank() }?.let {
                         append(" Exit rotation failed: $it.")
+                        val hint = RotationGuidance.action(lastRotationFailureKind)
+                        if (hint.isNotBlank()) append(" $hint")
                     }
                     if (free) {
                         append(
@@ -1992,14 +2077,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                     }
                     append(" Tap the stop button next to the input to cancel this wait.")
                 }
-                val existing = holdNoticeId
-                if (existing == null) {
-                    holdNoticeId = append(Kind.ERROR, notice)
-                } else {
-                    _items.value = _items.value.map { item ->
-                        if (item.id == existing) item.copy(text = notice) else item
-                    }
-                }
+                updateHoldNotice(notice)
                 persistCurrent()
             }
             is TurnEvent.Failover -> {
@@ -2011,15 +2089,18 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 lockoutStore.record(if (providerIsFree(event.providerId)) "free-limit" else "usage_limit")
                 recordStrike("rotating exit")
                 lastRotationFailure = null
+                lastRotationFailureKind = null
                 _status.value = "Exit metered on ${providerLabel(event.providerId)} - rotating exit…"
             }
             is TurnEvent.Rotated -> {
                 lastRotationFailure = null
+                lastRotationFailureKind = null
                 recordRepair("rotated -> ${event.egressIp ?: "?"}")
                 _status.value = "New exit ${event.egressIp ?: "?"} - retrying ${providerLabel(event.providerId)}"
             }
             is TurnEvent.RotateFailed -> {
                 lastRotationFailure = event.message
+                lastRotationFailureKind = event.failure.takeIf { it != RotateFailure.NONE }
                 recordStrike("rotation failed: ${event.message}")
                 _status.value = "Rotation failed (${event.message}) - falling back"
             }
@@ -2046,6 +2127,8 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             is TurnEvent.Finished -> {
                 flushStreamNow()
                 clearHoldNotice()
+                lastRotationFailure = null
+                lastRotationFailureKind = null
                 dropEmptyReply(assistantId)
                 collapseThinking()
                 stampReply(assistantId)
@@ -2116,7 +2199,8 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 val auto = maybeScheduleAutoResume(wall)
                 if (!auto) {
                     val msg = when (wall) {
-                        is Wall.Clock -> "Provider still rate limited - try again shortly."
+                        is Wall.Clock -> "Rate limit still active after recovery (wait " +
+                            "${Classifier.formatRemaining(wall.retryAfterMs)}) - try again shortly."
                         Wall.Size -> "Conversation is too large for this model's context window."
                         is Wall.Down -> buildString {
                             append("Send failed: provider unavailable")
@@ -2131,7 +2215,14 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                             "Send failed: unexpected error" + (detail?.let { " - $it" } ?: "")
                         }
                     }
-                    append(Kind.ERROR, msg)
+                    val withRotation = buildString {
+                        append(msg)
+                        if (!lastRotationFailure.isNullOrBlank()) {
+                            append(" Exit rotation failed: $lastRotationFailure.")
+                            append(" ${rotationActionHint()}")
+                        }
+                    }
+                    append(Kind.ERROR, withRotation)
                     persistCurrent()
                 }
             }

@@ -49,8 +49,8 @@ object LeakColors {
     /** Code blocks: plain translucent surface, never blurred (alpha ~80%). */
     val CodeSurface = Color(0xCC141414)
 
-    /** Solid fallback behind glass panels on Android < 12 (~92%). */
-    val GlassFallback = Color(0xEB141414)
+    /** Solid fallback behind glass panels when blur is unavailable (~90%). */
+    val GlassFallback = Color(0xE6141414)
 
     /** Modal scrim behind drawers, sheets and dialogs (~70% black). */
     val Scrim = Color(0xB3000000)
@@ -75,7 +75,11 @@ val BrandGrey = LeakColors.Muted
 /** Corner radii: 12dp panels/dialogs, 8dp rows/code, 10dp Chrome-style tabs. */
 val LeakRadius = 12.dp
 val LeakRadiusRow = 8.dp
+val LeakRadiusNav = 6.dp
 val LeakRadiusTab = 10.dp
+
+/** Slim hairline for glass edges, dividers and grouped settings cards. */
+val LeakHairline = 0.5.dp
 
 /** Base spacing unit; sizes sit on a 4dp grid. */
 val LeakSpacing = 8.dp

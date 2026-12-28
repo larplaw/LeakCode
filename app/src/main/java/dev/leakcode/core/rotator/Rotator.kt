@@ -36,13 +36,35 @@ data class Route(
     }
 }
 
+/** Typed reason a rotation failed, so the UI can offer the right next step. */
+enum class RotateFailure {
+    NONE,
+    LANE_UNAVAILABLE,
+    VPN_CONSENT,
+    NO_CLEAN_EXIT,
+}
+
 data class RotateResult(
     val ok: Boolean,
     val ip: String? = null,
     val proxy: String? = null,
     val tried: Int = 0,
     val message: String = "",
+    val failure: RotateFailure = RotateFailure.NONE,
 )
+
+/** Actionable, distinct guidance for each rotation failure kind. */
+object RotationGuidance {
+    fun action(failure: RotateFailure?): String = when (failure) {
+        RotateFailure.LANE_UNAVAILABLE ->
+            "Start the lane in Settings > Engine & recovery, then retry."
+        RotateFailure.VPN_CONSENT ->
+            "Allow WARP VPN in Settings > Engine & recovery, or turn off Fresh WARP identity, then retry."
+        RotateFailure.NO_CLEAN_EXIT ->
+            "No working exit was found; check your custom proxy or try again later."
+        RotateFailure.NONE, null -> ""
+    }
+}
 
 /**
  * Per-request egress selection. Read on every new connection, so committing a

@@ -28,17 +28,18 @@ import dev.chrisbanes.haze.hazeSource
 val LocalPerformanceMode = staticCompositionLocalOf { false }
 
 /**
- * Haze recipe for glass panels: 20dp blur over an opaque background, a 65%
- * #141414 tint and a touch of noise. When blur is unavailable Haze (or our
- * fallback below) paints a solid 92% #141414 scrim, and the switch never
- * forces blur on Android < 12L (API 32).
+ * Haze recipe for genuinely see-through glass: a transparent background so the
+ * blurred canvas shows through, a 24dp blur, a light 42% #141414 tint and a
+ * touch of noise. When blur is unavailable Haze (or our fallback below) paints
+ * a solid 90% #141414 scrim, and the switch never forces blur on Android < 12L
+ * (API 32).
  */
 val LeakHazeStyle = HazeStyle(
-    backgroundColor = LeakColors.Background,
-    tints = listOf(HazeTint(LeakColors.Surface.copy(alpha = 0.65f))),
-    blurRadius = 20.dp,
-    noiseFactor = 0.06f,
-    fallbackTint = HazeTint(LeakColors.Surface.copy(alpha = 0.92f)),
+    backgroundColor = Color.Transparent,
+    tints = listOf(HazeTint(LeakColors.Surface.copy(alpha = 0.42f))),
+    blurRadius = 24.dp,
+    noiseFactor = 0.04f,
+    fallbackTint = HazeTint(LeakColors.GlassFallback),
 )
 
 /** Marks scrolling content that sits underneath glass panels. */
@@ -46,9 +47,9 @@ fun Modifier.leakHazeSource(state: HazeState): Modifier = this.hazeSource(state)
 
 /**
  * Glass panel surface for tab strip, composer, drawer, sheets and dialogs.
- * With glass on and Android 12+ the panel blurs whatever is underneath via
- * Haze. On Android < 12 it falls back to solid 92% #141414; with glass off
- * (or Performance mode) it is a clean opaque #141414 surface.
+ * With glass on and Android 12L+ the panel blurs and lightly tints whatever is
+ * underneath via Haze. On older APIs it falls back to solid 90% #141414; with
+ * glass off (or Performance mode) it is a clean opaque #141414 surface.
  */
 @Composable
 fun Modifier.glassPanel(
@@ -108,8 +109,8 @@ fun Modifier.leakBackdrop(): Modifier {
 }
 
 /**
- * Hairline border: a 1px vertical white gradient (28% top, 6% middle, 12%
- * bottom). Selected/focused edges are 60% red. [shine] is kept for older
+ * Slim hairline border: a 0.75dp vertical white gradient (20% top, 5% middle,
+ * 10% bottom). Selected/focused edges are 55% red. [shine] is kept for older
  * call sites; the redesign uses static borders only.
  */
 @Suppress("UNUSED_PARAMETER")
@@ -117,7 +118,7 @@ fun Modifier.glassBorder(
     cornerRadius: Dp = LeakRadius,
     focused: Boolean = false,
     shine: Boolean = true,
-    strokeWidth: Dp = 1.dp,
+    strokeWidth: Dp = 0.75.dp,
 ): Modifier = drawWithCache {
     val stroke = strokeWidth.toPx()
     val half = stroke / 2f
@@ -126,15 +127,15 @@ fun Modifier.glassBorder(
     val radius = cornerRadius.toPx().coerceAtMost(size.minDimension / 2f)
     val borderColors = if (focused) {
         listOf(
-            LeakColors.Red.copy(alpha = 0.6f),
-            LeakColors.Red.copy(alpha = 0.6f),
-            LeakColors.Red.copy(alpha = 0.6f),
+            LeakColors.Red.copy(alpha = 0.55f),
+            LeakColors.Red.copy(alpha = 0.55f),
+            LeakColors.Red.copy(alpha = 0.55f),
         )
     } else {
         listOf(
-            Color.White.copy(alpha = 0.28f),
-            Color.White.copy(alpha = 0.06f),
-            Color.White.copy(alpha = 0.12f),
+            Color.White.copy(alpha = 0.20f),
+            Color.White.copy(alpha = 0.05f),
+            Color.White.copy(alpha = 0.10f),
         )
     }
     val brush = Brush.verticalGradient(

@@ -9,7 +9,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -174,10 +176,16 @@ class OpenAiCompatAdapter(
                     }
 
                     val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                    val responseHeaders = resp.headers.toMap()
                     val isJson = contentType.contains("application/json") && !contentType.contains("event-stream")
                     if (isJson) {
                         val text = resp.body?.string().orEmpty()
                         val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                        val err = obj?.let { errorWall(it, responseHeaders, text) }
+                        if (err != null) {
+                            if (isActive) send(ProviderEvent.Failed(err))
+                            return@use
+                        }
                         val choice = (obj?.get("choices") as? kotlinx.serialization.json.JsonArray)
                             ?.firstOrNull() as? JsonObject
                         val message = choice?.get("message") as? JsonObject
@@ -204,16 +212,45 @@ class OpenAiCompatAdapter(
 
                     var sawContent = false
                     var lastFinish: String? = null
+                    var eventName = ""
+                    var streamFailure: Wall? = null
                     try {
                         while (true) {
                             val line = source.readUtf8Line() ?: break
-                            if (line.isBlank() || line.startsWith(":")) continue
-                            if (!line.startsWith("data:")) continue
-
-                            val data = line.removePrefix("data:").trim()
+                            if (line.isBlank()) {
+                                eventName = ""
+                                continue
+                            }
+                            if (line.startsWith(":")) continue
+                            if (line.startsWith("event:")) {
+                                eventName = line.removePrefix("event:").trim()
+                                continue
+                            }
+                            val data = when {
+                                line.startsWith("data:") -> line.removePrefix("data:").trim()
+                                line.startsWith("{") -> line.trim()
+                                else -> continue
+                            }
                             if (data == "[DONE]") break
 
-                            val obj = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull() ?: continue
+                            val obj = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull()
+                            if (obj == null) {
+                                if (eventName.equals("error", ignoreCase = true)) {
+                                    streamFailure = errorTextWall(data, responseHeaders)
+                                    break
+                                }
+                                continue
+                            }
+                            val err = errorWall(
+                                obj = obj,
+                                headers = responseHeaders,
+                                raw = data,
+                                force = eventName.equals("error", ignoreCase = true),
+                            )
+                            if (err != null) {
+                                streamFailure = err
+                                break
+                            }
                             val choice = (obj["choices"] as? kotlinx.serialization.json.JsonArray)
                                 ?.firstOrNull() as? JsonObject ?: continue
                             val delta = choice["delta"] as? JsonObject
@@ -244,7 +281,10 @@ class OpenAiCompatAdapter(
                     }
 
                     if (isActive) {
-                        if (!sawContent) {
+                        val failure = streamFailure
+                        if (failure != null) {
+                            send(ProviderEvent.Failed(failure))
+                        } else if (!sawContent) {
                             send(ProviderEvent.Failed(Wall.Down(0, "empty response stream")))
                         } else {
                             send(ProviderEvent.Done)
@@ -270,6 +310,56 @@ class OpenAiCompatAdapter(
     private fun causeDetail(t: Throwable): String {
         val msg = t.message?.takeIf { it.isNotBlank() }
         return msg ?: t.javaClass.simpleName
+    }
+
+    private fun stringField(obj: JsonObject, key: String): String? {
+        val el = obj[key] ?: return null
+        if (el is JsonNull) return null
+        return (el as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Classifies an error returned with HTTP 200 (non-stream JSON error or an
+     * SSE `error` event). Gateways often send a quota/limit error inside a 200
+     * stream instead of a 429, so ignoring it reports a misleading empty stream.
+     */
+    private fun errorWall(
+        obj: JsonObject,
+        headers: Map<String, String>,
+        raw: String,
+        force: Boolean = false,
+    ): Wall? {
+        val type = stringField(obj, "type")
+        val errField = obj["error"]
+            ?: if (force || type.equals("error", ignoreCase = true)) obj else return null
+        if (errField is JsonNull) {
+            return if (force) errorTextWall(raw, headers) else null
+        }
+        val errObj = errField as? JsonObject
+        val message = if (errObj != null) {
+            listOfNotNull(
+                stringField(errObj, "type"),
+                stringField(errObj, "code"),
+                stringField(errObj, "message"),
+            ).distinct().joinToString(": ")
+        } else {
+            (errField as? JsonPrimitive)?.contentOrNull.orEmpty()
+        }.ifBlank { raw.trim().take(160) }
+        val status = listOfNotNull(
+            errObj?.let { stringField(it, "code") ?: stringField(it, "status") },
+            stringField(obj, "code"),
+            stringField(obj, "status"),
+        ).firstNotNullOfOrNull { text -> text.toIntOrNull()?.takeIf { it in 100..599 } } ?: 0
+        val wall = Classifier.classify(status, headers, raw.ifBlank { message })
+        return when (wall) {
+            is Wall.Down -> wall.copy(detail = if (status > 0) "HTTP $status: $message" else message)
+            else -> wall
+        }
+    }
+
+    private fun errorTextWall(raw: String, headers: Map<String, String>): Wall {
+        val wall = Classifier.classify(0, headers, raw)
+        return if (wall is Wall.Down) wall.copy(detail = raw.trim().take(160)) else wall
     }
 
     private fun ProviderConfig.endpoint(path: String): String = baseUrl.trimEnd('/') + path

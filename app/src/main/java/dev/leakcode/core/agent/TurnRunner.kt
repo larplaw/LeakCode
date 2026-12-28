@@ -11,6 +11,7 @@ import dev.leakcode.core.recovery.Decision
 import dev.leakcode.core.recovery.RecoveryEngine
 import dev.leakcode.core.recovery.TurnState
 import dev.leakcode.core.recovery.Wall
+import dev.leakcode.core.rotator.RotateFailure
 import dev.leakcode.core.rotator.Rotator
 import dev.leakcode.core.rotator.RouteKind
 import kotlinx.coroutines.CancellationException
@@ -95,7 +96,10 @@ sealed interface TurnEvent {
     data class Failover(val from: String?, val to: String) : TurnEvent
     data class Rotating(val providerId: String) : TurnEvent
     data class Rotated(val providerId: String, val egressIp: String?, val message: String) : TurnEvent
-    data class RotateFailed(val message: String) : TurnEvent
+    data class RotateFailed(
+        val message: String,
+        val failure: RotateFailure = RotateFailure.NONE,
+    ) : TurnEvent
     /** A committed proxy route died; traffic is back on direct and the same provider is retried. */
     data class RouteRestored(val providerId: String) : TurnEvent
     data class Compacting(val sessionId: String) : TurnEvent
@@ -282,7 +286,7 @@ class TurnRunner(
                         } else {
                             turn = turn.rotated()
                             store.save(turn)
-                            onEvent(TurnEvent.RotateFailed(res.message))
+                            onEvent(TurnEvent.RotateFailed(res.message, res.failure))
                             decision = engine.onRotateFailed(turn, decision.wall, directory::keyOf)
                         }
                     }

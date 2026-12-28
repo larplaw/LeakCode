@@ -2,7 +2,10 @@ package dev.leakcode.core.rotator
 
 import dev.leakcode.core.egress.EgressMode
 import dev.leakcode.core.egress.LaneBridge
+import dev.leakcode.core.egress.LaneStartFailure
+import dev.leakcode.core.egress.LaneStartResult
 import dev.leakcode.core.egress.LaneStatus
+import dev.leakcode.core.egress.WarpFailure
 import dev.leakcode.core.egress.WarpRotateResult
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -26,26 +29,51 @@ class LaneRotatorTest {
 
     private class FakeBridge : LaneBridge {
         var mode: String = "old"
+        var customProxy: String = ""
         var laneUp: Boolean = true
+        var laneStartFailure: LaneStartFailure = LaneStartFailure.TERMUX_NOT_INSTALLED
+        var laneStartMessage: String =
+            "lane is not reachable: install the Lane companion or Termux, then start the lane in Settings > Engine & recovery."
         var custom: EgressMode? = null
+        var customPool: List<EgressMode> = emptyList()
         var warpOk: Boolean = true
+        var warpFailure: WarpFailure? = null
+        var warpMessage: String? = null
         val applied = mutableListOf<String>()
+        val appliedProxies = mutableListOf<String>()
         var cleared = 0
 
         override suspend fun status(): LaneStatus = LaneStatus(ok = laneUp, mode = mode)
-        override suspend fun ensureLane(): Boolean = laneUp
+        override suspend fun ensureLane(): LaneStartResult =
+            if (laneUp) LaneStartResult.RUNNING
+            else LaneStartResult.failed(laneStartFailure, laneStartMessage)
+
         override suspend fun applyMode(mode: EgressMode): Boolean {
             applied += mode.mode
             this.mode = mode.mode
+            if (mode.mode == EgressMode.MODE_CUSTOM) {
+                customProxy = mode.customProxy
+                appliedProxies += mode.customProxy
+            }
             return true
         }
+
         override fun customMode(): EgressMode? = custom
+        override fun customModes(): List<EgressMode> = customPool.ifEmpty { listOfNotNull(custom) }
+
         override suspend fun rotateWarp(oldIp: String?, probe: suspend () -> Egress?): WarpRotateResult {
-            if (!warpOk) return WarpRotateResult(false, message = "warp rejected")
+            if (!warpOk) {
+                return WarpRotateResult(
+                    ok = false,
+                    message = warpMessage ?: "warp rejected",
+                    failure = warpFailure,
+                )
+            }
             mode = "warp"
-            val egress = probe() ?: return WarpRotateResult(false, message = "no probe")
+            val egress = probe() ?: return WarpRotateResult(false, message = "no probe", failure = WarpFailure.PROOF)
             return WarpRotateResult(true, ip = egress.ip, message = "fresh WARP $egress.ip")
         }
+
         override suspend fun clearLockout() {
             cleared++
         }
@@ -136,6 +164,7 @@ class LaneRotatorTest {
         assertFalse(result.ok)
         assertEquals(3, result.tried)
         assertEquals(listOf("tor", "clean"), bridge.applied)
+        assertEquals(RotateFailure.NO_CLEAN_EXIT, result.failure)
         assertEquals(RouteKind.DIRECT, rotator.route.kind)
     }
 
@@ -147,8 +176,59 @@ class LaneRotatorTest {
         assertFalse(result.ok)
         assertEquals(0, result.tried)
         assertTrue(result.message.contains("lane is not reachable"))
+        assertTrue(result.message.contains("Settings > Engine & recovery"))
+        assertEquals(RotateFailure.LANE_UNAVAILABLE, result.failure)
         assertTrue(bridge.applied.isEmpty())
         assertEquals(RouteKind.DIRECT, rotator.route.kind)
+    }
+
+    @Test fun `missing warp consent stays distinct when later modes also fail`() = runBlocking {
+        val consent = "VPN consent is required for a fresh WARP identity; allow WARP VPN in Settings > Engine & recovery"
+        val bridge = FakeBridge().apply {
+            warpOk = false
+            warpFailure = WarpFailure.CONSENT
+            warpMessage = consent
+        }
+        installDispatcher(bridge) { _ -> "104.28.10.1" }
+        val rotator = rotator(bridge)
+        val result = rotator.rotate()
+        assertFalse(result.ok)
+        assertEquals(RotateFailure.VPN_CONSENT, result.failure)
+        assertTrue(result.message.contains(consent))
+        assertTrue(result.message.contains("tor"), "later mode failures must not overwrite the WARP reason")
+        assertEquals("Allow WARP VPN in Settings > Engine & recovery, or turn off Fresh WARP identity, then retry.",
+            RotationGuidance.action(result.failure))
+        assertTrue(RotationGuidance.action(RotateFailure.LANE_UNAVAILABLE) != RotationGuidance.action(RotateFailure.VPN_CONSENT))
+    }
+
+    @Test fun `custom proxy pool cycles round-robin across rotations`() = runBlocking {
+        val pool = listOf(
+            EgressMode(mode = EgressMode.MODE_CUSTOM, customProxy = "10.0.0.1:1080"),
+            EgressMode(mode = EgressMode.MODE_CUSTOM, customProxy = "10.0.0.2:1080"),
+        )
+        val bridge = FakeBridge().apply {
+            warpOk = false
+            customPool = pool
+        }
+        installDispatcher(bridge) { mode ->
+            when (mode) {
+                "custom" -> if (bridge.customProxy == "10.0.0.1:1080") "104.29.1.1" else "104.29.2.2"
+                else -> "104.28.10.1"
+            }
+        }
+        val rotator = rotator(bridge)
+        val first = rotator.rotate()
+        assertTrue(first.ok)
+        assertEquals("104.29.1.1", first.ip)
+        assertEquals("lane:custom", first.proxy)
+        assertEquals(listOf("10.0.0.1:1080"), bridge.appliedProxies)
+
+        val second = rotator.rotate()
+        assertTrue(second.ok)
+        assertEquals("104.29.2.2", second.ip)
+        assertEquals("lane:custom", second.proxy)
+        assertEquals(listOf("10.0.0.1:1080", "10.0.0.2:1080"), bridge.appliedProxies)
+        assertNotNull(rotator.route.egress)
     }
 
     @Test fun `fresh warp can be disabled and clearBurned lets an exit return`() = runBlocking {

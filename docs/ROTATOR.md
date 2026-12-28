@@ -27,7 +27,7 @@ MIT attribution in the About text.
 
 | Step | opencode-infinite | ZappCode | LeakCode now |
 |---|---|---|---|
-| Trigger | `provider.free-limit` event / retry hook | Quota-wall body signatures (`free usage limit reached`, `quota exceeded`, …) | `Wall.Clock` from `Classifier` (429 or the same quota-wall body signatures on any HTTP status) |
+| Trigger | `provider.free-limit` event / retry hook | Quota-wall body signatures (`free usage limit reached`, `quota exceeded`, …) | `Wall.Clock` from `Classifier` (429, the same quota-wall body signatures on any HTTP status, or an error payload carried inside a 200 JSON/SSE response) |
 | Exit source | WARP direct (free registration + wireproxy), WARP app CLI, public proxy lists, Tor | Pool of registered WARP profiles (spare identities) | Companion/Termux lane with fresh Cloudflare WARP + WireGuard for the lane UID(s), plus custom SOCKS5/HTTP, Tor and clean modes; public proxy fallback |
 | Burn | Last exit IP, up to 200, persisted | IPv6 /64 and /48 family, per day, up to 200 | `/64` or `/24` bucket + `/48` or `/16` family, 200 entries, 24 h TTL |
 | Probe | `GET cloudflare.com/cdn-cgi/trace` through candidate proxy, 8 s timeout, batches of 24 | Egress measured through the tunnel: v4, v6 /64, edge colo | `ProxyRotator.traceVia` → `TraceParser`, or lane trace through the routed client |
@@ -89,6 +89,41 @@ MIT attribution in the About text.
 - **Lane-owned behaviour.** Edge re-roll and proxy fallback logs stay inside the
   bundled lane binary; LeakCode reads `/__zapp/status` and does not alter lane
   bytes.
+- **Reachable reload target.** `pokeLane` sends a real `CONNECT example.com:443`
+  through the lane; probing a loopback target such as `127.0.0.1:1` did not make
+  the lane reload `egress_mode.json`.
+- **Lane start failures are typed.** `ensureLane()` returns `LaneStartResult`
+  with `NONE`, `COMPANION_UNAVAILABLE`, `TERMUX_NOT_INSTALLED`,
+  `TERMUX_PERMISSION`, `PAYLOAD`, `START_TIMEOUT` or `UNKNOWN` and an actionable
+  message; rotation surfaces `LANE_UNAVAILABLE` separately from `VPN_CONSENT`
+  and `NO_CLEAN_EXIT`, and the UI points at `Settings > Engine & recovery`.
+
+### openhop evaluation (design reference only)
+
+openhop (`0b97222`) was read from its local source archive before changing the
+rotation design; none of its code was ported verbatim.
+
+- **Default WARP, Tor as a fallback.** openhop stays on WARP and switches to Tor
+  after a run of spent WARP exits, returning to WARP after the daily reset or
+  after `TOR_AUTO_TRIES` spent Tor exits. LeakCode keeps its WARP-first ladder
+  (fresh WARP → custom pool → Tor → clean/direct) and does not add a separate
+  Tor-only state machine.
+- **Tor rotation via `SIGNAL NEWNYM`.** openhop sends `SIGNAL NEWNYM` to Tor's
+  control port (9051) and restarts its own Tor process. The bundled lane has no
+  Tor control/newnym support: its `tor` mode only starts a circuit and falls
+  back when Tor is unavailable. LeakCode therefore does not claim NEWNYM
+  rotation; Tor is one ladder mode, and a used exit is skipped by the burned
+  set.
+- **Custom pool round-robin.** openhop advances `custom_proxy_index.txt` and
+  bumps its egress epoch when switching nodes. The bundled lane reports
+  `custom_pool_count=1` even for lists and accepts one `custom_proxy` per
+  `egress_mode.json` write, so LeakCode splits the setting on comma, newline or
+  semicolon (`CustomProxyPool`) and cycles it app-side in `LaneRotator`. The
+  cursor advances only when the ladder reaches custom mode, and the chosen
+  proxy is proven through the routed client before it is committed.
+- **WARP rotation rejects burnt/repeated prefixes.** openhop skips the previous
+  prefix and already-spent exits; LeakCode already rejects the previous exit
+  and burned `/64` or `/48` buckets through `BurnedSet`.
 
 ---
 

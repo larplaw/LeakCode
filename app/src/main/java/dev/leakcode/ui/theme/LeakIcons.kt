@@ -23,6 +23,7 @@ object LeakIcons {
     val ArrowLeft = R.drawable.ic_arrow_left
     val ArrowRight = R.drawable.ic_arrow_right
     val ArrowUp = R.drawable.ic_arrow_up
+    val Boxes = R.drawable.ic_boxes
     val Check = R.drawable.ic_check
     val ChevronDown = R.drawable.ic_chevron_down
     val ChevronLeft = R.drawable.ic_chevron_left
@@ -40,11 +41,13 @@ object LeakIcons {
     val Eye = R.drawable.ic_eye
     val EyeOff = R.drawable.ic_eye_off
     val FileText = R.drawable.ic_file_text
+    val Gauge = R.drawable.ic_gauge
     val Globe = R.drawable.ic_globe
     val Info = R.drawable.ic_info
     val KeyRound = R.drawable.ic_key_round
     val Link = R.drawable.ic_link
     val LoaderCircle = R.drawable.ic_loader_circle
+    val Palette = R.drawable.ic_palette
     val PanelLeft = R.drawable.ic_panel_left
     val Pencil = R.drawable.ic_pencil
     val Pin = R.drawable.ic_pin
@@ -56,6 +59,7 @@ object LeakIcons {
     val Search = R.drawable.ic_search
     val Send = R.drawable.ic_send
     val Server = R.drawable.ic_server
+    val Settings = R.drawable.ic_settings
     val Share2 = R.drawable.ic_share_2
     val Shield = R.drawable.ic_shield
     val SlidersHorizontal = R.drawable.ic_sliders_horizontal

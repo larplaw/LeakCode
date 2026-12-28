@@ -22,9 +22,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -176,9 +178,9 @@ private data class SlashCommand(val command: String, val description: String, va
 private val SLASH_COMMANDS = listOf(
     SlashCommand("/new", "Start a new chat", LeakIcons.Plus),
     SlashCommand("/sessions", "Open sessions", LeakIcons.PanelLeft),
-    SlashCommand("/models", "Switch model", LeakIcons.SlidersHorizontal),
+    SlashCommand("/models", "Switch model", LeakIcons.Boxes),
     SlashCommand("/providers", "Edit primary provider", LeakIcons.Server),
-    SlashCommand("/settings", "Open settings", LeakIcons.SlidersHorizontal),
+    SlashCommand("/settings", "Open settings", LeakIcons.Settings),
     SlashCommand("/share", "Share this chat", LeakIcons.Share2),
     SlashCommand("/clear", "Clear this chat", LeakIcons.Trash2),
 )
@@ -1016,7 +1018,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 LeakIcon(
-                                    icon = LeakIcons.SlidersHorizontal,
+                                    icon = LeakIcons.Boxes,
                                     contentDescription = null,
                                     tint = LeakColors.Muted,
                                     size = 16.dp,
@@ -1073,7 +1075,7 @@ fun ChatScreen(vm: ChatViewModel = viewModel()) {
                                 contentAlignment = Alignment.Center,
                             ) {
                                 LeakIcon(
-                                    icon = if (busy) LeakIcons.Square else LeakIcons.Send,
+                                    icon = if (busy) LeakIcons.Square else LeakIcons.ArrowUp,
                                     contentDescription = if (busy) "Stop generating" else "Send",
                                     tint = if (canAct) LeakColors.White else LeakColors.Muted,
                                     size = 20.dp,
@@ -1388,13 +1390,23 @@ private fun TabStrip(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     itemsIndexed(tabs, key = { _, session -> session.id }) { index, session ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = if (reduceMotion) null else tween(80),
+                                placementSpec = if (reduceMotion) null else spring(
+                                    dampingRatio = 0.9f,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                                fadeOutSpec = if (reduceMotion) null else tween(80),
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             if (index > 0) {
                                 Box(
                                     modifier = Modifier
                                         .width(1.dp)
-                                        .height(20.dp)
-                                        .background(LeakColors.Border.copy(alpha = 0.6f)),
+                                        .height(18.dp)
+                                        .background(LeakColors.Border.copy(alpha = 0.45f)),
                                 )
                             }
                             SessionTab(
@@ -1439,37 +1451,40 @@ private fun SessionTab(
     onClose: () -> Unit,
 ) {
     val shape = if (roundTop) {
-        RoundedCornerShape(topStart = LeakRadiusTab, topEnd = LeakRadiusTab)
+        RoundedCornerShape(topStart = LeakRadiusNav, topEnd = LeakRadiusNav)
     } else {
-        RoundedCornerShape(bottomStart = LeakRadiusTab, bottomEnd = LeakRadiusTab)
+        RoundedCornerShape(bottomStart = LeakRadiusNav, bottomEnd = LeakRadiusNav)
     }
-    val shortTitle = remember(session.title) {
-        val clean = session.title.trim().ifBlank { "New chat" }
-        if (clean.length > 16) clean.take(16).trimEnd() + "…" else clean
-    }
+    val title = session.title.trim().ifBlank { "New chat" }
+    val closeShape = RoundedCornerShape(LeakRadiusNav)
     Box(
         modifier = Modifier
             .height(LeakTapTarget)
+            .widthIn(max = 280.dp)
             .clip(shape)
-            .background(if (active) LeakColors.Surface.copy(alpha = 0.62f) else Color.Transparent)
-            .leakPressable(
-                onClick = onClick,
-                onLongClick = onLongPress,
-                role = Role.Button,
-                onClickLabel = if (active) "Chat actions" else "Open chat",
-                onLongClickLabel = "Chat actions",
-                shape = shape,
-            ),
+            .background(Color.Transparent),
     ) {
         Row(
+            modifier = Modifier.height(LeakTapTarget),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Trigger and close are siblings, not nested pressables: the 14dp X
+            // stays a separate hit target, as in OpenCode's tab strip.
             Row(
                 modifier = Modifier
+                    .weight(1f, fill = false)
                     .height(LeakTapTarget)
-                    .padding(start = 10.dp, end = 2.dp),
+                    .leakPressable(
+                        onClick = onClick,
+                        onLongClick = onLongPress,
+                        role = Role.Button,
+                        onClickLabel = if (active) "Chat actions" else "Open chat",
+                        onLongClickLabel = "Chat actions",
+                        shape = shape,
+                    )
+                    .padding(start = 12.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val lastAssistantFailed = session.hasError
                 if (active && busy) {
@@ -1493,22 +1508,35 @@ private fun SessionTab(
                     )
                 }
                 Text(
-                    text = shortTitle,
+                    text = title,
                     style = MaterialTheme.typography.labelMedium,
                     color = if (active) LeakColors.Text else LeakColors.Muted,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 140.dp),
+                    modifier = Modifier.weight(1f, fill = false),
                 )
             }
-            LeakIconButton(
-                icon = LeakIcons.X,
-                contentDescription = "Close tab ${session.title}",
-                onClick = onClose,
-                tint = if (active) LeakColors.RedText else LeakColors.Muted,
-                iconSize = 14.dp,
-            )
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .fillMaxHeight()
+                    .clip(closeShape)
+                    .leakPressable(
+                        onClick = onClose,
+                        role = Role.Button,
+                        onClickLabel = "Close tab ${session.title}",
+                        shape = closeShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                LeakIcon(
+                    icon = LeakIcons.X,
+                    contentDescription = "Close tab ${session.title}",
+                    tint = if (active) LeakColors.RedText else LeakColors.Muted,
+                    size = 14.dp,
+                )
+            }
         }
         if (active) {
             Box(
@@ -1705,7 +1733,7 @@ private fun SessionDrawer(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 LeakIcon(
-                    icon = LeakIcons.SlidersHorizontal,
+                    icon = LeakIcons.Settings,
                     contentDescription = null,
                     tint = LeakColors.Text,
                     size = 18.dp,
@@ -1959,7 +1987,7 @@ private fun ModelSheet(
         hazeState = hazeState,
         onDismiss = onDismiss,
         title = "Models",
-        icon = LeakIcons.SlidersHorizontal,
+        icon = LeakIcons.Boxes,
     ) {
         Column(
             modifier = Modifier

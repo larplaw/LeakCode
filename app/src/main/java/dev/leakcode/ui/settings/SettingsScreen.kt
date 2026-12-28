@@ -60,9 +60,12 @@ import dev.leakcode.ui.chat.ProviderDialog
 import dev.leakcode.ui.theme.LeakButton
 import dev.leakcode.ui.theme.LeakButtonStyle
 import dev.leakcode.ui.theme.LeakColors
+import dev.leakcode.ui.theme.LeakHairline
 import dev.leakcode.ui.theme.LeakIcon
 import dev.leakcode.ui.theme.LeakIconButton
 import dev.leakcode.ui.theme.LeakIcons
+import dev.leakcode.ui.theme.LeakRadius
+import dev.leakcode.ui.theme.LeakRadiusNav
 import dev.leakcode.ui.theme.LeakRadiusRow
 import dev.leakcode.ui.theme.LeakSwitch
 import dev.leakcode.ui.theme.LeakTapTarget
@@ -105,9 +108,10 @@ private val UI_SCALE_OPTIONS = listOf(85, 90, 100, 110, 120).map {
 }
 
 /**
- * Full-screen settings with a section list on the root page and one flat page
- * per section (no cards). Every original action keeps its ViewModel wiring;
- * new UI preferences persist locally.
+ * Full-screen settings with grouped section cards on the root page and one
+ * page per section, using the same compact card rows and hairline edges inside
+ * each page. Every original action keeps its ViewModel wiring; new UI
+ * preferences persist locally.
  */
 @Composable
 fun SettingsScreen(
@@ -258,8 +262,8 @@ fun SettingsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(1.dp)
-                        .background(LeakColors.Border),
+                        .height(LeakHairline)
+                        .background(LeakColors.Border.copy(alpha = 0.7f)),
                 )
                 Column(
                     modifier = Modifier
@@ -462,77 +466,104 @@ private fun RootPage(
     onOpen: (SettingsPage) -> Unit,
 ) {
     GroupLabel("Chat")
-    NavRow(
-        label = "Preferences",
-        summary = "${if (uiPrefs.layout == ChatViewModel.LAYOUT_TABS) "Tabs" else "Sidebar"} · ${uiPrefs.fontSize}sp",
-        onClick = { onOpen(SettingsPage.Preferences) },
-    )
-    NavRow(
-        label = "Appearance",
-        summary = "Glass ${if (uiPrefs.glassEffect) "on" else "off"} · ${(display.uiScale * 100).toInt()}%",
-        onClick = { onOpen(SettingsPage.Appearance) },
-    )
+    SettingsGroup {
+        NavRow(
+            icon = LeakIcons.SlidersHorizontal,
+            label = "Preferences",
+            summary = "${if (uiPrefs.layout == ChatViewModel.LAYOUT_TABS) "Tabs" else "Sidebar"} · ${uiPrefs.fontSize}sp",
+            onClick = { onOpen(SettingsPage.Preferences) },
+        )
+        SettingsDivider()
+        NavRow(
+            icon = LeakIcons.Palette,
+            label = "Appearance",
+            summary = "Glass ${if (uiPrefs.glassEffect) "on" else "off"} · ${(display.uiScale * 100).toInt()}%",
+            onClick = { onOpen(SettingsPage.Appearance) },
+        )
+    }
 
     GroupLabel("Models")
-    NavRow(
-        label = "Providers",
-        summary = if (providers.size == 1) "1 provider" else "${providers.size} providers",
-        onClick = { onOpen(SettingsPage.Providers) },
-    )
-    NavRow(
-        label = "Models",
-        summary = if (disabledModels.isEmpty()) {
-            "$modelEntriesCount available"
-        } else {
-            "${disabledModels.size} hidden"
-        },
-        onClick = { onOpen(SettingsPage.Models) },
-    )
-    NavRow(
-        label = "Commands",
-        summary = "7 commands",
-        onClick = { onOpen(SettingsPage.Commands) },
-    )
+    SettingsGroup {
+        NavRow(
+            icon = LeakIcons.Server,
+            label = "Providers",
+            summary = if (providers.size == 1) "1 provider" else "${providers.size} providers",
+            onClick = { onOpen(SettingsPage.Providers) },
+        )
+        SettingsDivider()
+        NavRow(
+            icon = LeakIcons.Boxes,
+            label = "Models",
+            summary = if (disabledModels.isEmpty()) {
+                "$modelEntriesCount available"
+            } else {
+                "${disabledModels.size} hidden"
+            },
+            onClick = { onOpen(SettingsPage.Models) },
+        )
+        SettingsDivider()
+        NavRow(
+            icon = LeakIcons.Terminal,
+            label = "Commands",
+            summary = "7 commands",
+            onClick = { onOpen(SettingsPage.Commands) },
+        )
+    }
 
     GroupLabel("Local")
-    NavRow(
-        label = "Setup QR",
-        summary = "Share or scan",
-        onClick = { onOpen(SettingsPage.SetupQr) },
-    )
-    NavRow(
-        label = "Local WebUI",
-        summary = if (webUi.running) "Running :${webUi.port}" else "Stopped",
-        onClick = { onOpen(SettingsPage.WebUi) },
-    )
+    SettingsGroup {
+        NavRow(
+            icon = LeakIcons.QrCode,
+            label = "Setup QR",
+            summary = "Share or scan",
+            onClick = { onOpen(SettingsPage.SetupQr) },
+        )
+        SettingsDivider()
+        NavRow(
+            icon = LeakIcons.Globe,
+            label = "Local WebUI",
+            summary = if (webUi.running) "Running :${webUi.port}" else "Stopped",
+            onClick = { onOpen(SettingsPage.WebUi) },
+        )
+    }
 
     GroupLabel("System")
-    NavRow(
-        label = "Performance",
-        summary = if (settings.performanceMode) "On" else "Off",
-        onClick = { onOpen(SettingsPage.Performance) },
-    )
-    NavRow(
-        label = "LeakCode Access",
-        summary = if (unlimited.master) "Local · on" else "Local · off",
-        onClick = { onOpen(SettingsPage.Access) },
-    )
-    NavRow(
-        label = "Engine & recovery",
-        summary = when {
-            connection.laneOk -> "Lane online"
-            connection.busy -> "Working…"
-            else -> "Optional"
-        },
-        onClick = { onOpen(SettingsPage.Engine) },
-    )
+    SettingsGroup {
+        NavRow(
+            icon = LeakIcons.Gauge,
+            label = "Performance",
+            summary = if (settings.performanceMode) "On" else "Off",
+            onClick = { onOpen(SettingsPage.Performance) },
+        )
+        SettingsDivider()
+        NavRow(
+            icon = LeakIcons.KeyRound,
+            label = "LeakCode Access",
+            summary = if (unlimited.master) "Local · on" else "Local · off",
+            onClick = { onOpen(SettingsPage.Access) },
+        )
+        SettingsDivider()
+        NavRow(
+            icon = LeakIcons.Shield,
+            label = "Engine & recovery",
+            summary = when {
+                connection.laneOk -> "Lane online"
+                connection.busy -> "Working…"
+                else -> "Optional"
+            },
+            onClick = { onOpen(SettingsPage.Engine) },
+        )
+    }
 
     GroupLabel("About")
-    NavRow(
-        label = "About",
-        summary = if (version.isBlank()) "LeakCode" else "v$version",
-        onClick = { onOpen(SettingsPage.About) },
-    )
+    SettingsGroup {
+        NavRow(
+            icon = LeakIcons.Info,
+            label = "About",
+            summary = if (version.isBlank()) "LeakCode" else "v$version",
+            onClick = { onOpen(SettingsPage.About) },
+        )
+    }
 }
 
 @Composable
@@ -542,66 +573,77 @@ private fun PreferencesPage(
     unlimited: ChatViewModel.UnlimitedSettings,
     onUnlimited: (ChatViewModel.UnlimitedSettings) -> Unit,
 ) {
-    ChoiceRow(
-        label = "Layout",
-        options = listOf(
-            ChoiceOption(ChatViewModel.LAYOUT_TABS, "Tabs"),
-            ChoiceOption(ChatViewModel.LAYOUT_SIDEBAR, "Sidebar"),
-        ),
-        selected = uiPrefs.layout,
-        onSelect = { onUiPrefs(uiPrefs.copy(layout = it)) },
-        help = if (uiPrefs.layout == ChatViewModel.LAYOUT_TABS) {
-            "Tabs shows every open chat in the strip; sessions stay in the drawer."
-        } else {
-            "Sidebar hides the tab strip and shows the active chat title with a sessions button."
-        },
-    )
-    if (uiPrefs.layout == ChatViewModel.LAYOUT_TABS) {
+    GroupLabel("Layout")
+    SettingsGroup {
         ChoiceRow(
-            label = "Tab position",
+            label = "Layout",
             options = listOf(
-                ChoiceOption(ChatViewModel.TAB_POSITION_TOP, "Top"),
-                ChoiceOption(ChatViewModel.TAB_POSITION_BOTTOM, "Bottom"),
+                ChoiceOption(ChatViewModel.LAYOUT_TABS, "Tabs"),
+                ChoiceOption(ChatViewModel.LAYOUT_SIDEBAR, "Sidebar"),
             ),
-            selected = uiPrefs.tabPosition,
-            onSelect = { onUiPrefs(uiPrefs.copy(tabPosition = it)) },
+            selected = uiPrefs.layout,
+            onSelect = { onUiPrefs(uiPrefs.copy(layout = it)) },
+            help = if (uiPrefs.layout == ChatViewModel.LAYOUT_TABS) {
+                "Tabs shows every open chat in the strip; sessions stay in the drawer."
+            } else {
+                "Sidebar hides the tab strip and shows the active chat title with a sessions button."
+            },
+        )
+        if (uiPrefs.layout == ChatViewModel.LAYOUT_TABS) {
+            SettingsDivider()
+            ChoiceRow(
+                label = "Tab position",
+                options = listOf(
+                    ChoiceOption(ChatViewModel.TAB_POSITION_TOP, "Top"),
+                    ChoiceOption(ChatViewModel.TAB_POSITION_BOTTOM, "Bottom"),
+                ),
+                selected = uiPrefs.tabPosition,
+                onSelect = { onUiPrefs(uiPrefs.copy(tabPosition = it)) },
+            )
+        }
+        SettingsDivider()
+        ChoiceRow(
+            label = "Enter key",
+            options = listOf(
+                ChoiceOption("send", "Send"),
+                ChoiceOption("newline", "New line"),
+            ),
+            selected = if (uiPrefs.enterToSend) "send" else "newline",
+            onSelect = { onUiPrefs(uiPrefs.copy(enterToSend = it == "send")) },
+            help = "Physical keyboard: Shift+Enter always adds a new line.",
         )
     }
-    ChoiceRow(
-        label = "Enter key",
-        options = listOf(
-            ChoiceOption("send", "Send"),
-            ChoiceOption("newline", "New line"),
-        ),
-        selected = if (uiPrefs.enterToSend) "send" else "newline",
-        onSelect = { onUiPrefs(uiPrefs.copy(enterToSend = it == "send")) },
-        help = "Physical keyboard: Shift+Enter always adds a new line.",
-    )
-    ToggleRow(
-        title = "Show thinking",
-        help = "Collapsed on finished replies until tapped.",
-        checked = uiPrefs.showThinking,
-        onChange = { onUiPrefs(uiPrefs.copy(showThinking = it)) },
-    )
-    ToggleRow(
-        title = "Show model footer",
-        help = "Small red square, model name and reply duration under finished answers.",
-        checked = uiPrefs.showModelFooter,
-        onChange = { onUiPrefs(uiPrefs.copy(showModelFooter = it)) },
-    )
-    ToggleRow(
-        title = "Auto-continue long answers",
-        help = "When a reply hits the output limit, ask it to continue (up to 4 times).",
-        checked = unlimited.autoContinue,
-        onChange = { onUnlimited(unlimited.copy(autoContinue = it)) },
-        enabled = unlimited.master,
-    )
-    ToggleRow(
-        title = "Haptics",
-        help = "Light tap feedback on tabs, long-press, switches and buttons.",
-        checked = uiPrefs.haptics,
-        onChange = { onUiPrefs(uiPrefs.copy(haptics = it)) },
-    )
+    GroupLabel("Conversation")
+    SettingsGroup {
+        ToggleRow(
+            title = "Show thinking",
+            help = "Collapsed on finished replies until tapped.",
+            checked = uiPrefs.showThinking,
+            onChange = { onUiPrefs(uiPrefs.copy(showThinking = it)) },
+        )
+        SettingsDivider()
+        ToggleRow(
+            title = "Show model footer",
+            help = "Small red square, model name and reply duration under finished answers.",
+            checked = uiPrefs.showModelFooter,
+            onChange = { onUiPrefs(uiPrefs.copy(showModelFooter = it)) },
+        )
+        SettingsDivider()
+        ToggleRow(
+            title = "Auto-continue long answers",
+            help = "When a reply hits the output limit, ask it to continue (up to 4 times).",
+            checked = unlimited.autoContinue,
+            onChange = { onUnlimited(unlimited.copy(autoContinue = it)) },
+            enabled = unlimited.master,
+        )
+        SettingsDivider()
+        ToggleRow(
+            title = "Haptics",
+            help = "Light tap feedback on tabs, long-press, switches and buttons.",
+            checked = uiPrefs.haptics,
+            onChange = { onUiPrefs(uiPrefs.copy(haptics = it)) },
+        )
+    }
 }
 
 @Composable
@@ -617,72 +659,88 @@ private fun AppearancePage(
     onLights: (Boolean) -> Unit,
     onSounds: (Boolean) -> Unit,
 ) {
-    ChoiceRow(
-        label = "Font size",
-        options = FONT_SIZE_OPTIONS,
-        selected = uiPrefs.fontSize.coerceIn(ChatViewModel.MIN_FONT_SIZE, ChatViewModel.MAX_FONT_SIZE).toString(),
-        onSelect = { onUiPrefs(uiPrefs.copy(fontSize = it.toIntOrNull() ?: ChatViewModel.DEFAULT_FONT_SIZE)) },
-    )
-    ToggleRow(
-        title = "Wrap code",
-        help = "Wrap long code lines; off scrolls them sideways.",
-        checked = uiPrefs.wrapCode,
-        onChange = { onUiPrefs(uiPrefs.copy(wrapCode = it)) },
-    )
-    ToggleRow(
-        title = "Reduce motion",
-        help = "Pause transitions, scanner and spinners. System reduced motion also applies.",
-        checked = uiPrefs.reduceMotion,
-        onChange = { onUiPrefs(uiPrefs.copy(reduceMotion = it)) },
-    )
-    ToggleRow(
-        title = "Glass effect",
-        help = "Blur glass panels on Android 12L+. Below that, when off or in Performance mode it uses a solid dark surface.",
-        checked = uiPrefs.glassEffect,
-        onChange = { onUiPrefs(uiPrefs.copy(glassEffect = it)) },
-    )
-    ToggleRow(
-        title = "AMOLED black",
-        help = "Use a pure black canvas instead of the near-black #0A0A0A background.",
-        checked = display.amoledBlack,
-        onChange = onAmoled,
-    )
-    ChoiceRow(
-        label = "UI scale",
-        options = UI_SCALE_OPTIONS,
-        selected = UI_SCALE_OPTIONS
-            .firstOrNull { abs(display.uiScale - it.value.toFloat() / 100f) < 0.001f }
-            ?.value
-            ?: "100",
-        onSelect = { key -> onUiScale((key.toFloatOrNull() ?: 100f) / 100f) },
-    )
-    ToggleRow(
-        title = "Holiday mode",
-        help = "Seasonal effects; all paused in the background or when Reduce motion is on.",
-        checked = settings.holiday,
-        onChange = onHoliday,
-    )
-    ToggleRow(
-        title = "Snow",
-        help = "Snowfall on empty chat and snowdrift on the input.",
-        checked = settings.snow && settings.holiday,
-        onChange = onSnow,
-        enabled = settings.holiday,
-    )
-    ToggleRow(
-        title = "Lights",
-        help = "String lights, thinking lights and status light.",
-        checked = settings.lights && settings.holiday,
-        onChange = onLights,
-        enabled = settings.holiday,
-    )
-    ToggleRow(
-        title = "Sounds",
-        help = "Soft chimes on send and finish.",
-        checked = settings.sounds && settings.holiday,
-        onChange = onSounds,
-        enabled = settings.holiday,
-    )
+    GroupLabel("Text and motion")
+    SettingsGroup {
+        ChoiceRow(
+            label = "Font size",
+            options = FONT_SIZE_OPTIONS,
+            selected = uiPrefs.fontSize.coerceIn(ChatViewModel.MIN_FONT_SIZE, ChatViewModel.MAX_FONT_SIZE).toString(),
+            onSelect = { onUiPrefs(uiPrefs.copy(fontSize = it.toIntOrNull() ?: ChatViewModel.DEFAULT_FONT_SIZE)) },
+        )
+        SettingsDivider()
+        ToggleRow(
+            title = "Wrap code",
+            help = "Wrap long code lines; off scrolls them sideways.",
+            checked = uiPrefs.wrapCode,
+            onChange = { onUiPrefs(uiPrefs.copy(wrapCode = it)) },
+        )
+        SettingsDivider()
+        ToggleRow(
+            title = "Reduce motion",
+            help = "Pause transitions, scanner and spinners. System reduced motion also applies.",
+            checked = uiPrefs.reduceMotion,
+            onChange = { onUiPrefs(uiPrefs.copy(reduceMotion = it)) },
+        )
+    }
+    GroupLabel("Glass and theme")
+    SettingsGroup {
+        ToggleRow(
+            title = "Glass effect",
+            help = "See-through blur on panels (Android 12L+). Below that, when off or in Performance mode it uses a solid dark surface.",
+            checked = uiPrefs.glassEffect,
+            onChange = { onUiPrefs(uiPrefs.copy(glassEffect = it)) },
+        )
+        SettingsDivider()
+        ToggleRow(
+            title = "AMOLED black",
+            help = "Use a pure black canvas instead of the near-black #0A0A0A background.",
+            checked = display.amoledBlack,
+            onChange = onAmoled,
+        )
+        SettingsDivider()
+        ChoiceRow(
+            label = "UI scale",
+            options = UI_SCALE_OPTIONS,
+            selected = UI_SCALE_OPTIONS
+                .firstOrNull { abs(display.uiScale - it.value.toFloat() / 100f) < 0.001f }
+                ?.value
+                ?: "100",
+            onSelect = { key -> onUiScale((key.toFloatOrNull() ?: 100f) / 100f) },
+        )
+    }
+    GroupLabel("Seasonal")
+    SettingsGroup {
+        ToggleRow(
+            title = "Holiday mode",
+            help = "Seasonal effects; all paused in the background or when Reduce motion is on.",
+            checked = settings.holiday,
+            onChange = onHoliday,
+        )
+        SettingsDivider()
+        ToggleRow(
+            title = "Snow",
+            help = "Snowfall on empty chat and snowdrift on the input.",
+            checked = settings.snow && settings.holiday,
+            onChange = onSnow,
+            enabled = settings.holiday,
+        )
+        SettingsDivider()
+        ToggleRow(
+            title = "Lights",
+            help = "String lights, thinking lights and status light.",
+            checked = settings.lights && settings.holiday,
+            onChange = onLights,
+            enabled = settings.holiday,
+        )
+        SettingsDivider()
+        ToggleRow(
+            title = "Sounds",
+            help = "Soft chimes on send and finish.",
+            checked = settings.sounds && settings.holiday,
+            onChange = onSounds,
+            enabled = settings.holiday,
+        )
+    }
 }
 
 @Composable
@@ -697,7 +755,7 @@ private fun ProvidersPage(
     HelpText(
         "Built-in free models work with no API key. Add BYOK or local OpenAI-compatible providers below; keys stay in Android Keystore-backed encrypted preferences on this device.",
     )
-    Box(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
+    Box(Modifier.padding(top = 4.dp, bottom = 4.dp)) {
         LeakButton(
             text = "Primary provider settings",
             onClick = onOpenProvider,
@@ -707,15 +765,18 @@ private fun ProvidersPage(
         )
     }
     GroupLabel("Failover order")
-    providers.forEachIndexed { index, profile ->
-        ProviderRow(
-            index = index,
-            profile = profile,
-            total = providers.size,
-            onEdit = { if (index == 0) onOpenProvider() else onEdit(profile) },
-            onMove = onMove,
-            onRemove = onRemove,
-        )
+    SettingsGroup {
+        providers.forEachIndexed { index, profile ->
+            if (index > 0) SettingsDivider()
+            ProviderRow(
+                index = index,
+                profile = profile,
+                total = providers.size,
+                onEdit = { if (index == 0) onOpenProvider() else onEdit(profile) },
+                onMove = onMove,
+                onRemove = onRemove,
+            )
+        }
     }
     Box(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
         LeakButton(
@@ -789,14 +850,18 @@ private fun ModelsPage(
             modifier = Modifier.padding(vertical = 12.dp),
         )
     } else {
-        filteredModels.forEach { entry ->
-            val enabled = !disabledModels.any { it.equals(entry.id, ignoreCase = true) }
-            ModelToggleRow(
-                entry = entry,
-                favorite = favoriteModels.any { it.equals(entry.id, ignoreCase = true) },
-                checked = enabled,
-                onChange = { onModelEnabled(entry.id, it) },
-            )
+        GroupLabel("Models")
+        SettingsGroup {
+            filteredModels.forEachIndexed { index, entry ->
+                if (index > 0) SettingsDivider()
+                val enabled = !disabledModels.any { it.equals(entry.id, ignoreCase = true) }
+                ModelToggleRow(
+                    entry = entry,
+                    favorite = favoriteModels.any { it.equals(entry.id, ignoreCase = true) },
+                    checked = enabled,
+                    onChange = { onModelEnabled(entry.id, it) },
+                )
+            }
         }
     }
 }
@@ -804,18 +869,20 @@ private fun ModelsPage(
 @Composable
 private fun CommandsPage(onOpenSearch: () -> Unit) {
     HelpText("Type / in the composer and pick a command from the list above it.")
-    Spacer(Modifier.height(4.dp))
-    listOf(
-        "/new" to "Start a new chat",
-        "/sessions" to "Open the sessions drawer",
-        "/models" to "Open the model picker",
-        "/providers" to "Edit the primary provider",
-        "/settings" to "Open settings",
-        "/share" to "Share the current chat transcript",
-        "/clear" to "Clear the current chat",
-    ).forEach { (command, description) ->
-        CommandRow(command = command, description = description)
-        SettingsDivider()
+    GroupLabel("Slash commands")
+    SettingsGroup {
+        listOf(
+            "/new" to "Start a new chat",
+            "/sessions" to "Open the sessions drawer",
+            "/models" to "Open the model picker",
+            "/providers" to "Edit the primary provider",
+            "/settings" to "Open settings",
+            "/share" to "Share the current chat transcript",
+            "/clear" to "Clear the current chat",
+        ).forEachIndexed { index, (command, description) ->
+            if (index > 0) SettingsDivider()
+            CommandRow(command = command, description = description)
+        }
     }
     Box(Modifier.padding(top = 12.dp)) {
         LeakButton(
@@ -871,23 +938,25 @@ private fun WebUiPage(
     onStop: () -> Unit,
     onOpen: () -> Unit,
 ) {
-    StatusLine(
-        label = "Status",
-        value = if (webUi.running) {
-            "Running on 127.0.0.1:${webUi.port}"
-        } else {
-            webUi.error ?: "Stopped"
-        },
-    )
-    StatusLine(
-        label = "Token",
-        value = when {
-            webUi.token.isBlank() -> "Not created yet"
-            showToken -> webUi.token
-            else -> "••••••••••••••••"
-        },
-    )
-    SettingsDivider()
+    SettingsGroup {
+        StatusLine(
+            label = "Status",
+            value = if (webUi.running) {
+                "Running on 127.0.0.1:${webUi.port}"
+            } else {
+                webUi.error ?: "Stopped"
+            },
+        )
+        SettingsDivider()
+        StatusLine(
+            label = "Token",
+            value = when {
+                webUi.token.isBlank() -> "Not created yet"
+                showToken -> webUi.token
+                else -> "••••••••••••••••"
+            },
+        )
+    }
     HelpText(
         "The dashboard is served only on the loopback interface (127.0.0.1) and requires this token. It can view the active chat, send messages, start a new chat, rotate the exit and clear lockout.",
     )
@@ -942,12 +1011,14 @@ private fun PerformancePage(
     performanceMode: Boolean,
     onPerformance: (Boolean) -> Unit,
 ) {
-    ToggleRow(
-        title = "Performance mode",
-        help = "Turns off blur, snow, sparkles and shimmer; lights stay static. On by default on low-RAM devices.",
-        checked = performanceMode,
-        onChange = onPerformance,
-    )
+    SettingsGroup {
+        ToggleRow(
+            title = "Performance mode",
+            help = "Turns off blur, snow, sparkles and shimmer; lights stay static. On by default on low-RAM devices.",
+            checked = performanceMode,
+            onChange = onPerformance,
+        )
+    }
     HelpText(
         "With Performance mode on, glass panels use a flat solid dark surface and effects pause.",
     )
@@ -964,95 +1035,121 @@ private fun AccessPage(
     onClearLockout: () -> Unit,
     onRotateNow: () -> Unit,
 ) {
-    StatusLine("Access", if (unlimited.master) "Local · on" else "Local · off")
-    StatusLine("Account or payment", "None required")
-    StatusLine("Guard", "${guard.strikes} strikes · ${guard.repairs} repairs · ${guard.lastDecision}")
-    SettingsDivider()
-    ToggleRow(
-        title = "LeakCode Access",
-        help = "Local access: auto-resume walls, rotate exits on 429 and continue long answers. No account or payment.",
-        checked = unlimited.master,
-        onChange = { onUnlimited(unlimited.copy(master = it)) },
-    )
-    ToggleRow(
-        title = "Auto-resume after a wall",
-        help = "Clear lockout state, rotate the exit, back off on the wall ladder, then send continue.",
-        checked = unlimited.autoResume,
-        onChange = { onUnlimited(unlimited.copy(autoResume = it)) },
-        enabled = unlimited.master,
-    )
-    ToggleRow(
-        title = "Rotate exit on usage wall",
-        help = "Route provider calls through the local lane and rotate on 429 or free usage limit.",
-        checked = unlimited.rotateOnLimit,
-        onChange = { onUnlimited(unlimited.copy(rotateOnLimit = it)) },
-        enabled = unlimited.master,
-    )
-    ToggleRow(
-        title = "Fresh WARP identity first",
-        help = "Register a new Cloudflare WARP peer, bring up WireGuard for the lane UID only, then prove the exit.",
-        checked = unlimited.freshWarp,
-        onChange = { onUnlimited(unlimited.copy(freshWarp = it)) },
-        enabled = unlimited.master && unlimited.rotateOnLimit,
-    )
-    ToggleRow(
-        title = "Shield (strict Protect)",
-        help = "Include the aggressive Transsion performance disable step when running Protect.",
-        checked = unlimited.shield,
-        onChange = { onUnlimited(unlimited.copy(shield = it)) },
-        enabled = unlimited.master,
-    )
-    ChoiceRow(
-        label = "Egress mode",
-        options = listOf(
-            ChoiceOption(EgressMode.MODE_WARP, EgressMode.MODE_WARP),
-            ChoiceOption(EgressMode.MODE_TOR, EgressMode.MODE_TOR),
-            ChoiceOption(EgressMode.MODE_CUSTOM, EgressMode.MODE_CUSTOM),
-            ChoiceOption(EgressMode.MODE_CLEAN, EgressMode.MODE_CLEAN),
-        ),
-        selected = unlimited.egressMode.lowercase(),
-        onSelect = { onUnlimited(unlimited.copy(egressMode = it)) },
-        enabled = unlimited.master,
-    )
-    if (unlimited.egressMode.equals(EgressMode.MODE_CUSTOM, ignoreCase = true)) {
+    SettingsGroup {
+        StatusLine("Access", if (unlimited.master) "Local · on" else "Local · off")
+        SettingsDivider()
+        StatusLine("Account or payment", "None required")
+        SettingsDivider()
+        StatusLine("Guard", "${guard.strikes} strikes · ${guard.repairs} repairs · ${guard.lastDecision}")
+    }
+    GroupLabel("Access")
+    SettingsGroup {
+        ToggleRow(
+            title = "LeakCode Access",
+            help = "Local access: auto-resume walls, rotate exits on 429 and continue long answers. No account or payment.",
+            checked = unlimited.master,
+            onChange = { onUnlimited(unlimited.copy(master = it)) },
+        )
+        SettingsDivider()
+        ToggleRow(
+            title = "Auto-resume after a wall",
+            help = "Clear lockout state, rotate the exit, back off on the wall ladder, then send continue.",
+            checked = unlimited.autoResume,
+            onChange = { onUnlimited(unlimited.copy(autoResume = it)) },
+            enabled = unlimited.master,
+        )
+        SettingsDivider()
+        ToggleRow(
+            title = "Rotate exit on usage wall",
+            help = "Route provider calls through the local lane and rotate on 429 or free usage limit.",
+            checked = unlimited.rotateOnLimit,
+            onChange = { onUnlimited(unlimited.copy(rotateOnLimit = it)) },
+            enabled = unlimited.master,
+        )
+        SettingsDivider()
+        ToggleRow(
+            title = "Fresh WARP identity first",
+            help = "Register a new Cloudflare WARP peer, bring up WireGuard for the lane UID only, then prove the exit.",
+            checked = unlimited.freshWarp,
+            onChange = { onUnlimited(unlimited.copy(freshWarp = it)) },
+            enabled = unlimited.master && unlimited.rotateOnLimit,
+        )
+        SettingsDivider()
+        ToggleRow(
+            title = "Shield (strict Protect)",
+            help = "Include the aggressive Transsion performance disable step when running Protect.",
+            checked = unlimited.shield,
+            onChange = { onUnlimited(unlimited.copy(shield = it)) },
+            enabled = unlimited.master,
+        )
+    }
+    GroupLabel("Egress")
+    SettingsGroup {
         ChoiceRow(
-            label = "Proxy type",
+            label = "Egress mode",
             options = listOf(
-                ChoiceOption(EgressMode.TYPE_SOCKS5, EgressMode.TYPE_SOCKS5),
-                ChoiceOption(EgressMode.TYPE_HTTP, EgressMode.TYPE_HTTP),
+                ChoiceOption(EgressMode.MODE_WARP, EgressMode.MODE_WARP),
+                ChoiceOption(EgressMode.MODE_TOR, EgressMode.MODE_TOR),
+                ChoiceOption(EgressMode.MODE_CUSTOM, EgressMode.MODE_CUSTOM),
+                ChoiceOption(EgressMode.MODE_CLEAN, EgressMode.MODE_CLEAN),
             ),
-            selected = unlimited.customType.lowercase(),
-            onSelect = { onUnlimited(unlimited.copy(customType = it)) },
+            selected = unlimited.egressMode.lowercase(),
+            onSelect = { onUnlimited(unlimited.copy(egressMode = it)) },
             enabled = unlimited.master,
         )
-        LeakTextField(
-            value = customProxyText,
-            onValueChange = onCustomProxyText,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            label = "Custom proxy host:port",
-            singleLine = true,
-            enabled = unlimited.master,
-        )
-        Box(Modifier.padding(top = 8.dp)) {
-            LeakButton(
-                text = "Save custom proxy",
-                onClick = {
-                    onUnlimited(
-                        unlimited.copy(
-                            customProxy = customProxyText.trim(),
-                            egressMode = EgressMode.MODE_CUSTOM,
-                        ),
-                    )
-                },
-                enabled = unlimited.master && customProxyText.isNotBlank(),
-                style = LeakButtonStyle.Primary,
-                compact = true,
+        if (unlimited.egressMode.equals(EgressMode.MODE_CUSTOM, ignoreCase = true)) {
+            SettingsDivider()
+            ChoiceRow(
+                label = "Proxy type",
+                options = listOf(
+                    ChoiceOption(EgressMode.TYPE_SOCKS5, EgressMode.TYPE_SOCKS5),
+                    ChoiceOption(EgressMode.TYPE_HTTP, EgressMode.TYPE_HTTP),
+                ),
+                selected = unlimited.customType.lowercase(),
+                onSelect = { onUnlimited(unlimited.copy(customType = it)) },
+                enabled = unlimited.master,
             )
+            SettingsDivider()
+            Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                Text(
+                    text = "Custom proxy pool",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LeakColors.Text,
+                )
+                Text(
+                    text = "One host:port per line, or separated by comma or semicolon. Rotation cycles the list round-robin in order.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LeakColors.Muted,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+                )
+                LeakTextField(
+                    value = customProxyText,
+                    onValueChange = onCustomProxyText,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = "Proxy pool (host:port)",
+                    singleLine = false,
+                    enabled = unlimited.master,
+                )
+                Box(Modifier.padding(top = 8.dp)) {
+                    LeakButton(
+                        text = "Save proxy pool",
+                        onClick = {
+                            onUnlimited(
+                                unlimited.copy(
+                                    customProxy = customProxyText.trim(),
+                                    egressMode = EgressMode.MODE_CUSTOM,
+                                ),
+                            )
+                        },
+                        enabled = unlimited.master && customProxyText.isNotBlank(),
+                        style = LeakButtonStyle.Primary,
+                        compact = true,
+                    )
+                }
+            }
         }
     }
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(8.dp))
     ActionRow {
         LeakButton(
             text = "Rotate exit now",
@@ -1103,28 +1200,37 @@ private fun EnginePage(
         },
         modifier = Modifier.padding(vertical = 8.dp),
     )
-    StatusLine(
-        label = "Lane",
-        value = if (connection.laneOk) {
-            "Running on 127.0.0.1:41988 · ${connection.laneMode}/${connection.laneScope}"
-        } else {
-            "Offline"
-        },
-    )
-    StatusLine("Exit", connection.exitIp ?: "Direct / not measured")
-    StatusLine("WARP tunnel", if (connection.warpTunnelUp) "Up (lane UID only)" else "Down")
-    StatusLine("VPN consent", if (connection.vpnConsent) "Granted" else "Not granted")
-    StatusLine(
-        "Lane companion",
-        when {
-            connection.companionAvailable -> "Installed (preferred)"
-            connection.companionInstalled -> "Installed, signature permission missing"
-            else -> "Not installed"
-        },
-    )
-    StatusLine("Termux fallback", if (connection.termuxInstalled) "Installed" else "Not installed")
-    StatusLine("RUN_COMMAND permission", if (connection.termuxPermission) "Granted" else "Not granted")
-    StatusLine("Shizuku", connection.shizuku.ifBlank { "Checking…" })
+    SettingsGroup {
+        StatusLine(
+            label = "Lane",
+            value = if (connection.laneOk) {
+                "Running on 127.0.0.1:41988 · ${connection.laneMode}/${connection.laneScope}"
+            } else {
+                "Offline"
+            },
+        )
+        SettingsDivider()
+        StatusLine("Exit", connection.exitIp ?: "Direct / not measured")
+        SettingsDivider()
+        StatusLine("WARP tunnel", if (connection.warpTunnelUp) "Up (lane UID only)" else "Down")
+        SettingsDivider()
+        StatusLine("VPN consent", if (connection.vpnConsent) "Granted" else "Not granted")
+        SettingsDivider()
+        StatusLine(
+            "Lane companion",
+            when {
+                connection.companionAvailable -> "Installed (preferred)"
+                connection.companionInstalled -> "Installed, signature permission missing"
+                else -> "Not installed"
+            },
+        )
+        SettingsDivider()
+        StatusLine("Termux fallback", if (connection.termuxInstalled) "Installed" else "Not installed")
+        SettingsDivider()
+        StatusLine("RUN_COMMAND permission", if (connection.termuxPermission) "Granted" else "Not granted")
+        SettingsDivider()
+        StatusLine("Shizuku", connection.shizuku.ifBlank { "Checking…" })
+    }
 
     GroupLabel("Lane pairing")
     ActionRow {
@@ -1316,12 +1422,26 @@ private fun AboutPage(
 // ----- shared flat rows -----
 
 @Composable
+private fun SettingsGroup(content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(LeakRadius)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(LeakColors.Surface.copy(alpha = 0.58f), shape)
+            .glassBorder(cornerRadius = LeakRadius, strokeWidth = LeakHairline)
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+        content = { content() },
+    )
+}
+
+@Composable
 private fun SettingsDivider() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(1.dp)
-            .background(LeakColors.Border.copy(alpha = 0.65f)),
+            .height(LeakHairline)
+            .background(LeakColors.Border.copy(alpha = 0.55f)),
     )
 }
 
@@ -1329,7 +1449,7 @@ private fun SettingsDivider() {
 private fun GroupLabel(text: String) {
     SectionLabel(
         text = text,
-        modifier = Modifier.padding(start = 2.dp, top = 18.dp, bottom = 4.dp),
+        modifier = Modifier.padding(start = 2.dp, top = 16.dp, bottom = 6.dp),
     )
 }
 
@@ -1337,20 +1457,28 @@ private fun GroupLabel(text: String) {
 private fun NavRow(
     label: String,
     summary: String,
+    icon: Int,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 48.dp)
             .leakPressable(
                 onClick = onClick,
                 role = androidx.compose.ui.semantics.Role.Button,
+                shape = RoundedCornerShape(LeakRadiusNav),
             )
-            .padding(vertical = 8.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        LeakIcon(
+            icon = icon,
+            contentDescription = null,
+            tint = LeakColors.Muted,
+            size = 18.dp,
+        )
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
@@ -1371,10 +1499,9 @@ private fun NavRow(
             icon = LeakIcons.ChevronRight,
             contentDescription = null,
             tint = LeakColors.Muted,
-            size = 18.dp,
+            size = 16.dp,
         )
     }
-    SettingsDivider()
 }
 
 @Composable
@@ -1388,9 +1515,9 @@ private fun ToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 48.dp)
             .alpha(if (enabled) 1f else 0.5f)
-            .padding(vertical = 4.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1409,7 +1536,6 @@ private fun ToggleRow(
         }
         LeakSwitch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
-    SettingsDivider()
 }
 
 @Composable
@@ -1425,8 +1551,8 @@ private fun ChoiceRow(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.5f)
-            .padding(top = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(top = 8.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
             text = label,
@@ -1444,7 +1570,7 @@ private fun ChoiceRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(vertical = 6.dp),
+                .padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1458,7 +1584,6 @@ private fun ChoiceRow(
             }
         }
     }
-    SettingsDivider()
 }
 
 @Composable
@@ -1476,7 +1601,7 @@ private fun ChoiceChip(
             .clip(shape)
             .background(if (selected) LeakColors.RedTint else LeakColors.SurfaceRaised, shape)
             .border(
-                width = 1.dp,
+                width = LeakHairline,
                 color = if (selected) LeakColors.Red.copy(alpha = 0.6f) else LeakColors.Border,
                 shape = shape,
             )
@@ -1522,7 +1647,7 @@ private fun ProviderRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 10.dp),
+            .padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
@@ -1608,7 +1733,6 @@ private fun ProviderRow(
             }
         }
     }
-    SettingsDivider()
 }
 
 @Composable
@@ -1621,8 +1745,8 @@ private fun ModelToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .padding(vertical = 2.dp),
+            .heightIn(min = 48.dp)
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1658,7 +1782,6 @@ private fun ModelToggleRow(
         }
         LeakSwitch(checked = checked, onCheckedChange = onChange)
     }
-    SettingsDivider()
 }
 
 @Composable
@@ -1666,8 +1789,8 @@ private fun CommandRow(command: String, description: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .padding(vertical = 4.dp),
+            .heightIn(min = 40.dp)
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1728,7 +1851,7 @@ private fun InfoNote(text: String, tint: Color, icon: Int? = null) {
             .fillMaxWidth()
             .clip(shape)
             .background(LeakColors.SurfaceRaised, shape)
-            .glassBorder(cornerRadius = LeakRadiusRow, strokeWidth = 1.dp)
+            .glassBorder(cornerRadius = LeakRadiusRow, strokeWidth = LeakHairline)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp),

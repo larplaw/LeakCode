@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
 class LaneManager(
     context: Context,
     private val warp: WarpController,
-    private val customProvider: () -> EgressMode? = { null },
+    private val customProvider: () -> List<EgressMode> = { emptyList() },
 ) : LaneBridge {
     private val appContext = context.applicationContext
     private val directClient: OkHttpClient = OkHttpClient.Builder()
@@ -44,28 +44,62 @@ class LaneManager(
         }.getOrNull()
     }
 
-    override suspend fun ensureLane(): Boolean {
-        if (status()?.ok == true) return true
+    override suspend fun ensureLane(): LaneStartResult {
+        if (status()?.ok == true) return LaneStartResult.RUNNING
         // Prefer the companion lane: it runs under its own UID, so the WARP
         // tunnel can include it without relying on Termux.
         if (CompanionLane.available(appContext) &&
             CompanionLane.start(appContext, TermuxScripts.LANE_PORT) &&
             awaitLane(20, 250)
         ) {
-            return true
+            return LaneStartResult.RUNNING
         }
-        if (!TermuxRelay.installed(appContext)) return false
-        if (!TermuxRelay.permissionGranted(appContext)) return false
-        val lane = AssetStager.laneBytes(appContext) ?: return false
-        val payload = PayloadServer.start(mapOf("zapp_lane" to lane)) ?: return false
+        if (!TermuxRelay.installed(appContext)) {
+            val message = if (CompanionLane.installed(appContext)) {
+                "lane is not reachable: the lane companion is installed but not ready; " +
+                    "reinstall LeakCode and its companion, or install Termux, then start the lane in Settings > Engine & recovery."
+            } else {
+                "lane is not reachable: install the Lane companion or Termux, " +
+                    "then start the lane in Settings > Engine & recovery."
+            }
+            return LaneStartResult.failed(LaneStartFailure.TERMUX_NOT_INSTALLED, message)
+        }
+        if (!TermuxRelay.permissionGranted(appContext)) {
+            return LaneStartResult.failed(
+                LaneStartFailure.TERMUX_PERMISSION,
+                "lane is not reachable: allow Termux to run commands in Settings > Engine & recovery, then retry.",
+            )
+        }
+        val lane = AssetStager.laneBytes(appContext)
+            ?: return LaneStartResult.failed(
+                LaneStartFailure.PAYLOAD,
+                "lane is not reachable: the lane binary is missing from this build.",
+            )
+        val payload = PayloadServer.start(mapOf("zapp_lane" to lane))
+            ?: return LaneStartResult.failed(
+                LaneStartFailure.PAYLOAD,
+                "lane is not reachable: could not serve the lane binary to Termux; retry.",
+            )
         try {
             val script = TermuxScripts.deployScript(
                 payloadPort = payload.port,
                 lanePort = TermuxScripts.LANE_PORT,
                 laneSize = TermuxScripts.LANE_SIZE,
             )
-            if (!TermuxRelay.runScript(appContext, script)) return false
-            return awaitLane(50, 500)
+            if (!TermuxRelay.runScript(appContext, script)) {
+                return LaneStartResult.failed(
+                    LaneStartFailure.TERMUX_PERMISSION,
+                    "lane is not reachable: Termux did not accept the run command; open Termux once, then retry.",
+                )
+            }
+            return if (awaitLane(50, 500)) {
+                LaneStartResult.RUNNING
+            } else {
+                LaneStartResult.failed(
+                    LaneStartFailure.START_TIMEOUT,
+                    "lane is not reachable: it did not answer on 127.0.0.1:41988 after starting; check Termux and retry.",
+                )
+            }
         } finally {
             payload.close()
         }
@@ -143,31 +177,48 @@ class LaneManager(
                 socket.connect(InetSocketAddress("127.0.0.1", TermuxScripts.LANE_PORT), 500)
                 socket.soTimeout = 250
                 val out = socket.getOutputStream()
-                out.write("CONNECT 127.0.0.1:1 HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                // A real host target is required: the lane ignores CONNECT to
+                // loopback test ports (127.0.0.1:1) without reloading its mode.
+                out.write("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n".toByteArray(Charsets.US_ASCII))
                 out.flush()
                 runCatching { socket.getInputStream().read(ByteArray(64)) }
             }
         }
     }
 
-    override fun customMode(): EgressMode? =
-        customProvider()?.takeIf { it.mode == EgressMode.MODE_CUSTOM && it.customProxy.isNotBlank() }?.normalized()
+    override fun customMode(): EgressMode? = customModes().firstOrNull()
+
+    override fun customModes(): List<EgressMode> = customProvider()
+        .filter { it.mode == EgressMode.MODE_CUSTOM && it.customProxy.isNotBlank() }
+        .map { it.normalized() }
 
     override suspend fun rotateWarp(oldIp: String?, probe: suspend () -> Egress?): WarpRotateResult {
         if (!warp.hasConsent()) {
-            return WarpRotateResult(false, message = "VPN consent is required for a fresh WARP identity")
+            return WarpRotateResult(
+                ok = false,
+                message = "VPN consent is required for a fresh WARP identity; allow WARP VPN in Settings > Engine & recovery",
+                failure = WarpFailure.CONSENT,
+            )
         }
         val previousMode = currentMode()
         val oldIdentity = warp.identity
         val keys = try {
             WarpKeyGen.newKeypair()
         } catch (t: Throwable) {
-            return WarpRotateResult(false, message = "could not generate WARP key: ${t.message}")
+            return WarpRotateResult(
+                ok = false,
+                message = "could not generate WARP key: ${t.message}",
+                failure = WarpFailure.KEYGEN,
+            )
         }
         val reg = try {
             CloudflareRegister.register(keys.pubHex, directClient)
         } catch (t: Throwable) {
-            return WarpRotateResult(false, message = "WARP register failed: ${t.message}")
+            return WarpRotateResult(
+                ok = false,
+                message = "WARP register failed: ${t.message}",
+                failure = WarpFailure.REGISTER,
+            )
         }
         val identity = WarpIdentityCodec.from(reg, keys.privHex, System.currentTimeMillis())
         val warpMode = EgressMode(mode = EgressMode.MODE_WARP, warpScope = EgressMode.SCOPE_ISOLATED)
@@ -185,11 +236,19 @@ class LaneManager(
         if (!applyMode(warpMode)) {
             previousMode?.let { runCatching { applyMode(it) } }
             runCatching { CloudflareRegister.delete(reg.regId, directClient) }
-            return WarpRotateResult(false, message = "could not switch lane to warp mode")
+            return WarpRotateResult(
+                ok = false,
+                message = "could not switch lane to warp mode",
+                failure = WarpFailure.MODE,
+            )
         }
         if (!warp.bringUp(identity)) {
             rollback(restoreTunnel = previousMode == null || previousMode.mode == EgressMode.MODE_WARP)
-            return WarpRotateResult(false, message = "WireGuard tunnel did not come up")
+            return WarpRotateResult(
+                ok = false,
+                message = "WireGuard tunnel did not come up",
+                failure = WarpFailure.TUNNEL,
+            )
         }
         var proved: String? = null
         for (attempt in 0 until 12) {
@@ -203,7 +262,11 @@ class LaneManager(
         if (proved == null) {
             // Roll back so a failed rotation never strands the lane on a dead tunnel.
             rollback(restoreTunnel = previousMode == null || previousMode.mode == EgressMode.MODE_WARP)
-            return WarpRotateResult(false, message = "fresh WARP identity did not prove a new exit")
+            return WarpRotateResult(
+                ok = false,
+                message = "fresh WARP identity did not prove a new exit",
+                failure = WarpFailure.PROOF,
+            )
         }
         warp.saveIdentity(identity.copy(egressIp = proved))
         if (oldIdentity != null && oldIdentity.regId != reg.regId) {

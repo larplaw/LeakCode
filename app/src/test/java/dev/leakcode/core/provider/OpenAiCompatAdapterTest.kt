@@ -172,6 +172,78 @@ class OpenAiCompatAdapterTest {
         assertEquals(listOf<ProviderEvent>(ProviderEvent.Failed(Wall.Down(0, "empty response stream"))), events)
     }
 
+    @Test fun `sse error event with free usage limit becomes Clock using retry-after header`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setHeader("Retry-After", "45")
+                .setBody(
+                    "event: error\n" +
+                        "data: {\"type\":\"error\",\"error\":{\"type\":\"FreeUsageLimitError\",\"message\":\"Free usage limit reached.\"}}\n\n",
+                ),
+        )
+
+        val events = adapter.send(config, "", hello).toList()
+        assertEquals(listOf<ProviderEvent>(ProviderEvent.Failed(Wall.Clock(45_000L))), events)
+    }
+
+    @Test fun `sse data error object is classified instead of empty stream`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(
+                    "data: {\"error\":{\"code\":429,\"type\":\"rate_limit_error\",\"message\":\"slow down\"}}\n\n" +
+                        "data: [DONE]\n\n",
+                ),
+        )
+
+        val events = adapter.send(config, "", hello).toList()
+        assertEquals(listOf<ProviderEvent>(ProviderEvent.Failed(Wall.Clock(60_000L))), events)
+    }
+
+    @Test fun `sse error event with server failure keeps detail`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(
+                    "data: {\"error\":{\"code\":500,\"type\":\"server_error\",\"message\":\"upstream down\"}}\n\n",
+                ),
+        )
+
+        val events = adapter.send(config, "", hello).toList()
+        val failed = events.single() as ProviderEvent.Failed
+        assertEquals(500, (failed.wall as Wall.Down).status)
+        assertTrue(failed.wall.detail.orEmpty().contains("upstream down"))
+    }
+
+    @Test fun `non-stream json error on 200 is classified`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setHeader("Retry-After", "30")
+                .setBody("""{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached."}}"""),
+        )
+
+        val events = adapter.send(config, "", hello).toList()
+        assertEquals(listOf<ProviderEvent>(ProviderEvent.Failed(Wall.Clock(30_000L))), events)
+    }
+
+    @Test fun `sse plain text error event is classified`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("event: error\ndata: FreeUsageLimitError: free usage limit reached\n\n"),
+        )
+
+        val events = adapter.send(config, "", hello).toList()
+        assertEquals(listOf<ProviderEvent>(ProviderEvent.Failed(Wall.Clock(60_000L))), events)
+    }
+
     @Test fun `401 becomes Unauthorized`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"bad key"}"""))
 
