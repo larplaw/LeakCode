@@ -24,7 +24,11 @@ private class NamedTunnel(private val tunnelName: String) : Tunnel {
  * sockets stay direct (Android always excludes the VPN app's uid from its own
  * tun).
  */
-class WarpController(context: Context) {
+class WarpController(
+    context: Context,
+    /** Diagnostic sink wired to the opt-in debug log; no-op by default. */
+    private val log: (String, String) -> Unit = { _, _ -> },
+) {
     private val appContext = context.applicationContext
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -67,27 +71,45 @@ class WarpController(context: Context) {
 
     /** Brings up [next], replacing any active tunnel. Returns true when WireGuard reports UP. */
     suspend fun bringUp(next: WarpIdentity): Boolean = withContext(Dispatchers.IO) {
+        log("warp.bringUp.start", "regId=${next.regId.take(8)} endpoint=${next.endpoint}")
         val config = try {
             WarpConfigBuilder.build(next, laneApplications())
         } catch (t: Throwable) {
+            log("warp.bringUp.config.error", "error=${t.javaClass.simpleName}:${t.message}")
             Log.w(TAG, "WARP config build failed: $t")
             return@withContext false
         }
         val tunnel = NamedTunnel("leakwarp" + seq.incrementAndGet())
         val previous = activeTunnel
         activeTunnel = tunnel
+        log("warp.bringUp.backend.start", "tunnel=${tunnel.name} previous=${previous?.name ?: "-"}")
+        val be = backend
+        log("warp.bringUp.backend.ready", "tunnel=${tunnel.name}")
         if (previous != null) {
-            runCatching { backend.setState(previous, Tunnel.State.DOWN, null) }
+            log("warp.bringUp.setState.down.start", "tunnel=${previous.name}")
+            val down = runCatching { be.setState(previous, Tunnel.State.DOWN, null) }
+            log(
+                "warp.bringUp.setState.down.end",
+                "ok=${down.isSuccess} state=${down.getOrNull() ?: "-"} " +
+                    "error=${down.exceptionOrNull()?.javaClass?.simpleName ?: "-"}",
+            )
         }
         try {
-            val state = backend.setState(tunnel, Tunnel.State.UP, config)
+            log("warp.bringUp.setState.up.start", "tunnel=${tunnel.name}")
+            val state = be.setState(tunnel, Tunnel.State.UP, config)
+            log("warp.bringUp.setState.up.end", "tunnel=${tunnel.name} state=$state")
             if (state != Tunnel.State.UP) {
                 Log.w(TAG, "WARP tunnel state $state")
                 activeTunnel = null
                 return@withContext false
             }
+            log("warp.bringUp.ok", "tunnel=${tunnel.name}")
             true
         } catch (t: Throwable) {
+            log(
+                "warp.bringUp.error",
+                "tunnel=${tunnel.name} error=${t.javaClass.simpleName}:${t.message}",
+            )
             Log.w(TAG, "WARP tunnel UP failed: ${t.javaClass.simpleName}: ${t.message}")
             activeTunnel = null
             false
@@ -97,7 +119,17 @@ class WarpController(context: Context) {
     suspend fun bringDown() = withContext(Dispatchers.IO) {
         val tunnel = activeTunnel
         activeTunnel = null
-        if (tunnel != null) runCatching { backend.setState(tunnel, Tunnel.State.DOWN, null) }
+        if (tunnel != null) {
+            log("warp.bringDown.setState.start", "tunnel=${tunnel.name}")
+            val result = runCatching { backend.setState(tunnel, Tunnel.State.DOWN, null) }
+            log(
+                "warp.bringDown.setState.end",
+                "tunnel=${tunnel.name} ok=${result.isSuccess} state=${result.getOrNull() ?: "-"} " +
+                    "error=${result.exceptionOrNull()?.javaClass?.simpleName ?: "-"}",
+            )
+        } else {
+            log("warp.bringDown.noop", "no active tunnel")
+        }
     }
 
     companion object {

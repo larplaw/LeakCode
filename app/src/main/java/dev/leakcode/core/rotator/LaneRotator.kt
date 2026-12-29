@@ -4,7 +4,9 @@ import dev.leakcode.core.egress.EgressMode
 import dev.leakcode.core.egress.LaneBridge
 import dev.leakcode.core.egress.WarpFailure
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -33,6 +35,10 @@ class LaneRotator(
     lanePort: Int = DEFAULT_LANE_PORT,
     private val traceUrl: String = Rotator.TRACE_URL,
     private val tracer: (suspend (OkHttpClient) -> Egress?)? = null,
+    /** Diagnostic sink wired to the opt-in debug log; no-op by default. */
+    private val log: (String, String) -> Unit = { _, _ -> },
+    /** Called if a rotation stays blocked past the watchdog interval. */
+    private val onHang: (() -> Unit)? = null,
 ) : Rotator {
 
     private val baseClient: OkHttpClient = base
@@ -86,13 +92,35 @@ class LaneRotator(
 
     override suspend fun currentEgress(): Egress? = trace(client)
 
-    override suspend fun rotate(attempts: Int): RotateResult = rotateMutex.withLock {
-        withContext(Dispatchers.IO) { rotateLocked(attempts.coerceIn(1, 60)) }
+    override suspend fun rotate(attempts: Int): RotateResult = coroutineScope {
+        val mode = attempts.coerceIn(1, 60)
+        log("rotate.wait", "attempts=$mode")
+        val watchdog = if (onHang != null) launch {
+            delay(15_000)
+            log("rotate.watchdog", "still running after 15000ms attempts=$mode")
+            runCatching { onHang() }
+        } else null
+        try {
+            val result = rotateMutex.withLock {
+                log("rotate.locked", "attempts=$mode")
+                withContext(Dispatchers.IO) { rotateLocked(mode) }
+            }
+            log(
+                "rotate.unlock",
+                "ok=${result.ok} ip=${result.ip ?: "-"} proxy=${result.proxy ?: "-"} tried=${result.tried} " +
+                    "failure=${result.failure} message=${result.message}",
+            )
+            result
+        } finally {
+            watchdog?.cancel()
+        }
     }
 
     private suspend fun rotateLocked(attempts: Int): RotateResult {
         val previous = current.get()
+        log("rotate.ensureLane.start", "previousMode=${previous.kind}")
         val start = bridge.ensureLane()
+        log("rotate.ensureLane.result", "ok=${start.ok} failure=${start.failure} message=${start.message}")
         if (!start.ok) {
             restoreDirect()
             return RotateResult(
@@ -105,7 +133,9 @@ class LaneRotator(
 
         // The exit that earned the wall is never tried again.
         evictPools()
+        log("rotate.traceOld.start", "hasPreviousEgress=${previous.egress != null}")
         val oldEgress = traceOn(laneClient) ?: previous.egress
+        log("rotate.traceOld.result", "ip=${oldEgress?.ip ?: "-"}")
         oldEgress?.let { burned.burn(it, System.currentTimeMillis()) }
 
         // Route the shared adapter client through the lane for every probe.
@@ -118,10 +148,15 @@ class LaneRotator(
         // 1. Fresh WARP registration + WireGuard tunnel + warp mode.
         if (freshWarpEnabled) {
             tried++
+            log("rotate.warp.start", "oldIp=${oldEgress?.ip ?: "-"}")
             val warp = bridge.rotateWarp(oldEgress?.ip) {
                 evictPools()
                 trace(client)
             }
+            log(
+                "rotate.warp.result",
+                "ok=${warp.ok} ip=${warp.ip ?: "-"} failure=${warp.failure ?: "-"} message=${warp.message}",
+            )
             if (warp.ok && !warp.ip.isNullOrBlank() && warp.ip != oldEgress?.ip) {
                 val ip = warp.ip
                 val egress = trace(client)?.takeIf { it.ip == ip }
@@ -161,14 +196,18 @@ class LaneRotator(
             if (tried >= attempts) break
             tried++
             val label = if (mode.mode == EgressMode.MODE_CUSTOM) "custom ${mode.customProxy}" else mode.mode
+            log("rotate.mode.start", "mode=$label tried=$tried/$attempts")
             if (!bridge.applyMode(mode)) {
+                log("rotate.mode.result", "mode=$label applied=false")
                 failures += "$label: could not apply lane mode"
                 continue
             }
             // Lane reads egress_mode.json per connection; drop keep-alive sockets.
             evictPools()
             delay(350)
+            log("rotate.mode.trace", "mode=$label")
             val egress = trace(client)
+            log("rotate.mode.result", "mode=$label ip=${egress?.ip ?: "-"}")
             if (egress == null || egress.ip.isBlank()) {
                 failures += "$label: no exit"
                 continue
@@ -192,6 +231,7 @@ class LaneRotator(
         }
 
         restoreDirect()
+        log("rotate.fail", "tried=$tried failures=${failures.joinToString("; ")}")
         return RotateResult(
             ok = false,
             tried = tried,

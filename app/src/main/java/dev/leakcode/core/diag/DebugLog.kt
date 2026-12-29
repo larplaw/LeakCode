@@ -32,6 +32,36 @@ object DebugLog {
         }
     }
 
+    /**
+     * Dumps stacks for coroutine/blocking threads when a rotation stays stuck.
+     * Kept as one line per thread so Termux can tail it easily.
+     */
+    fun dumpThreads(context: Context, reason: String) {
+        val traces = runCatching { Thread.getAllStackTraces() }.getOrNull() ?: return
+        val interesting = traces.entries.filter { (thread, _) ->
+            val name = thread.name.lowercase(Locale.ROOT)
+            thread == Thread.currentThread() ||
+                name.contains("main") ||
+                name.contains("defaultdispatcher") ||
+                name.contains("okhttp") ||
+                name.contains("wireguard") ||
+                name.contains("gobackend") ||
+                name.contains("leakwarp")
+        }
+        append(context, "diag.threads", "reason=$reason count=${interesting.size} total=${traces.size}")
+        for ((thread, stack) in interesting) {
+            val frames = stack.take(14).joinToString(" <- ") { frame ->
+                val where = frame.fileName?.let { "$it:${frame.lineNumber}" } ?: "unknown"
+                "${frame.className}.${frame.methodName}($where)"
+            }
+            append(
+                context,
+                "diag.thread",
+                "name=${thread.name} state=${thread.state} daemon=${thread.isDaemon} stack=$frames",
+            )
+        }
+    }
+
     /** Resolved log file. Uses external media storage first so Termux can read it. */
     fun file(context: Context): File {
         val dir = context.getExternalMediaDirs()?.firstOrNull()

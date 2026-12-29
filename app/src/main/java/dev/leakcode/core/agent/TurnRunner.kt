@@ -129,6 +129,8 @@ class TurnRunner(
     /** Exit rotator. Null = rotation disabled; Clock walls fall through to hold/failover. */
     private val rotator: Rotator? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Diagnostic sink wired to the opt-in debug log; no-op by default. */
+    private val onDebug: (String, String) -> Unit = { _, _ -> },
 ) {
     private val jobs = ConcurrentHashMap<String, Job>()
 
@@ -187,6 +189,7 @@ class TurnRunner(
         var decision: Decision = engine.onTurnStart(turn, directory::keyOf)
 
         while (true) {
+            debug("turn.decision", decisionDetail(decision, turn))
             when (decision) {
                 is Decision.Proceed -> {
                     turn = withRatio(turn.copy(activeProviderId = decision.providerId), activeHistory)
@@ -196,13 +199,20 @@ class TurnRunner(
                     val config = directory.config(decision.providerId)
                     val key = directory.apiKey(decision.providerId)
                     if (adapter == null || config == null || key == null) {
+                        debug(
+                            "turn.provider_missing",
+                            "provider=${decision.providerId} adapter=${adapter != null} " +
+                                "config=${config != null} key=${key != null}",
+                        )
                         decision = engine.onFailure(turn, Wall.Down(0), directory::keyOf)
                         continue
                     }
 
                     // R7/R8: proof only when the pool has none, and never mid-stream.
                     if (decision.needsProof) {
+                        debug("proof.start", "provider=${decision.providerId}")
                         val proofWall = prove(adapter, config, key)
+                        debug("proof.end", "provider=${decision.providerId} wall=${wallDetail(proofWall)}")
                         if (proofWall != null) {
                             if (proofWall is Wall.Down && recoverDeadProxy(decision.providerId, onEvent)) {
                                 decision = Decision.Proceed(decision.providerId, needsProof = true)
@@ -218,8 +228,19 @@ class TurnRunner(
                         )
                     }
 
+                    debug(
+                        "send.start",
+                        "provider=${decision.providerId} messages=${activeHistory.size} " +
+                            "rotations=${turn.rotations} failovers=${turn.failovers} " +
+                            "attempts=${turn.attempts}",
+                    )
                     val outcome = sendOnce(adapter, config, key, activeHistory, onEvent)
                     val wall = outcome.wall
+                    debug(
+                        "send.end",
+                        "provider=${decision.providerId} wall=${wallDetail(wall)} " +
+                            "finishReason=${outcome.finishReason ?: "-"}",
+                    )
                     if (wall == null) {
                         engine.health.markProven(decision.providerId, directory.keyOf(decision.providerId), clock())
                         store.clear(sessionId)
@@ -268,6 +289,12 @@ class TurnRunner(
 
                 is Decision.Rotate -> {
                     val r = rotator
+                    debug(
+                        "rotate.trigger",
+                        "provider=${decision.providerId} wall=${wallDetail(decision.wall)} " +
+                            "rotationsSpent=${turn.rotations} failovers=${turn.failovers} " +
+                            "attempts=${turn.attempts} rotator=${r != null}",
+                    )
                     if (r == null) {
                         // A failed hop still spends the turn's hop budget, so a
                         // permanently dead lane cannot rotate forever.
@@ -276,7 +303,13 @@ class TurnRunner(
                         decision = engine.onRotateFailed(turn, decision.wall, directory::keyOf)
                     } else {
                         onEvent(TurnEvent.Rotating(decision.providerId))
+                        debug("rotate.call", "provider=${decision.providerId} rotationsBefore=${turn.rotations}")
                         val res = r.rotate()
+                        debug(
+                            "rotate.returned",
+                            "ok=${res.ok} ip=${res.ip ?: "-"} proxy=${res.proxy ?: "-"} tried=${res.tried} " +
+                                "failure=${res.failure} message=${res.message}",
+                        )
                         if (res.ok) {
                             turn = turn.rotated()
                             store.save(turn)
@@ -349,6 +382,7 @@ class TurnRunner(
     ): SendOutcome {
         var failure: Wall? = null
         var finishReason: String? = null
+        debug("send.stream.start", "provider=${config.id} model=${config.modelId} messages=${history.size}")
         adapter.send(config, key, history).collect { event ->
             when (event) {
                 is ProviderEvent.Delta -> onEvent(TurnEvent.TextDelta(event.text))
@@ -358,10 +392,43 @@ class TurnRunner(
                 is ProviderEvent.Failed -> failure = event.wall
             }
         }
+        debug(
+            "send.stream.end",
+            "provider=${config.id} wall=${wallDetail(failure)} finishReason=${finishReason ?: "-"}",
+        )
         return SendOutcome(failure, finishReason)
     }
 
     fun cancel(sessionId: String) {
         jobs.remove(sessionId)?.cancel()
+    }
+
+    private fun debug(event: String, detail: String) {
+        runCatching { onDebug(event, detail) }
+    }
+
+    private fun wallDetail(wall: Wall?): String = when (wall) {
+        null -> "none"
+        is Wall.Clock -> "Clock(retryAfterMs=${wall.retryAfterMs})"
+        is Wall.Down -> "Down(status=${wall.status} detail=${wall.detail.orEmpty()})"
+        Wall.Size -> "Size"
+        Wall.Unauthorized -> "Unauthorized"
+        is Wall.Policy -> "Policy(${wall.message})"
+        is Wall.Fatal -> "Fatal(${wall.cause?.javaClass?.simpleName ?: "-"}:${wall.cause?.message ?: "-"})"
+    }
+
+    private fun decisionDetail(decision: Decision, turn: TurnState): String = when (decision) {
+        is Decision.Proceed -> "Proceed provider=${decision.providerId} needsProof=${decision.needsProof} " +
+            "rotations=${turn.rotations} failovers=${turn.failovers} attempts=${turn.attempts}"
+        is Decision.Hold -> "Hold provider=${decision.providerId} until=${decision.until} " +
+            "reason=${decision.reason} rotations=${turn.rotations}"
+        is Decision.CompactThenRetry -> "CompactThenRetry provider=${decision.providerId ?: "-"} " +
+            "rotations=${turn.rotations}"
+        is Decision.Failover -> "Failover from=${decision.from ?: "-"} to=${decision.providerId} " +
+            "rotations=${turn.rotations} failovers=${turn.failovers}"
+        is Decision.Rotate -> "Rotate provider=${decision.providerId} wall=${wallDetail(decision.wall)} " +
+            "rotations=${turn.rotations} failovers=${turn.failovers} attempts=${turn.attempts}"
+        is Decision.Blocked -> "Blocked reason=${decision.reason}"
+        is Decision.Failed -> "Failed wall=${wallDetail(decision.wall)} rotations=${turn.rotations}"
     }
 }

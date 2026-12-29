@@ -326,8 +326,13 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _vpnConsentEvent = MutableStateFlow<Intent?>(null)
     val vpnConsentEvent: StateFlow<Intent?> = _vpnConsentEvent.asStateFlow()
 
-    private val warp = WarpController(app)
-    private val laneManager = LaneManager(app, warp) { customModesFromSettings() }
+    private val warp = WarpController(app) { e, d -> debugLog(e, d) }
+    private val laneManager = LaneManager(
+        context = app,
+        warp = warp,
+        customProvider = { customModesFromSettings() },
+        log = { e, d -> debugLog(e, d) },
+    )
 
     private val baseClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -335,7 +340,16 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         .build()
 
     /** Exit rotator; its [LaneRotator.client] carries every provider call. */
-    private val rotator = LaneRotator(baseClient, laneManager)
+    private val rotator = LaneRotator(
+        base = baseClient,
+        bridge = laneManager,
+        log = { e, d -> debugLog(e, d) },
+        onHang = {
+            if (_uiPrefs.value.debugLog) {
+                DebugLog.dumpThreads(app, "rotation still running after 15000ms")
+            }
+        },
+    )
 
     private val refreshRunning = AtomicBoolean(false)
     private val refreshPending = AtomicBoolean(false)
@@ -1647,6 +1661,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             compactor = Compactor { _, history, window -> compactHistory(history, window) },
             rotator = if (effectiveRotationOn()) rotator else null,
             clock = System::currentTimeMillis,
+            onDebug = { e, d -> debugLog(e, d) },
         ).also { runner = it }
     }
 
@@ -1944,7 +1959,9 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         debugLog(
             "turn.start",
             "model=${form.modelId} base=${form.baseUrl} messages=${history.size} " +
-                "rotation=${effectiveRotationOn()} keepNotice=$keepNotice",
+                "rotation=${effectiveRotationOn()} keepNotice=$keepNotice " +
+                "timeoutsMs=connect:${baseClient.connectTimeoutMillis},read:${baseClient.readTimeoutMillis}," +
+                "write:${baseClient.writeTimeoutMillis},call:${baseClient.callTimeoutMillis}",
         )
         try {
             activeJob = runnerFor(form).send(sessionId, history) { event -> onEvent(event, assistantId) }

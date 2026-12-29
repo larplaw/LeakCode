@@ -23,6 +23,8 @@ class LaneManager(
     context: Context,
     private val warp: WarpController,
     private val customProvider: () -> List<EgressMode> = { emptyList() },
+    /** Diagnostic sink wired to the opt-in debug log; no-op by default. */
+    private val log: (String, String) -> Unit = { _, _ -> },
 ) : LaneBridge {
     private val appContext = context.applicationContext
     private val directClient: OkHttpClient = OkHttpClient.Builder()
@@ -123,30 +125,53 @@ class LaneManager(
      */
     override suspend fun applyMode(mode: EgressMode): Boolean {
         val wanted = mode.normalized()
+        log("lane.applyMode.start", "mode=${wanted.mode} proxy=${wanted.customProxy} scope=${wanted.warpScope}")
         // Non-warp exits must not leak through the WARP tunnel, so take it
         // down before switching the lane away from warp mode.
         if (wanted.mode != EgressMode.MODE_WARP) {
+            log("lane.applyMode.warpDown.start", "mode=${wanted.mode}")
             runCatching { warp.bringDown() }
+            log("lane.applyMode.warpDown.end", "mode=${wanted.mode}")
         }
-        if (CompanionLane.available(appContext) &&
-            CompanionLane.applyMode(appContext, TermuxScripts.LANE_PORT, wanted) &&
-            awaitMode(wanted, 25, 200)
-        ) {
-            return true
+        if (CompanionLane.available(appContext)) {
+            log("lane.applyMode.companion.start", "mode=${wanted.mode}")
+            val applied = CompanionLane.applyMode(appContext, TermuxScripts.LANE_PORT, wanted)
+            log("lane.applyMode.companion.apply", "ok=$applied mode=${wanted.mode}")
+            if (applied && awaitMode(wanted, 25, 200)) {
+                log("lane.applyMode.result", "ok=true via=companion mode=${wanted.mode}")
+                return true
+            }
         }
-        if (!TermuxRelay.permissionGranted(appContext)) return false
-        if (!TermuxRelay.runScript(appContext, TermuxScripts.modeScript(wanted, TermuxScripts.LANE_PORT))) {
+        if (!TermuxRelay.permissionGranted(appContext)) {
+            log("lane.applyMode.result", "ok=false reason=no_termux_permission mode=${wanted.mode}")
             return false
         }
-        return awaitMode(wanted, 40, 200)
+        log("lane.applyMode.termux.start", "mode=${wanted.mode}")
+        if (!TermuxRelay.runScript(appContext, TermuxScripts.modeScript(wanted, TermuxScripts.LANE_PORT))) {
+            log("lane.applyMode.result", "ok=false reason=run_script_failed mode=${wanted.mode}")
+            return false
+        }
+        val ok = awaitMode(wanted, 40, 200)
+        log("lane.applyMode.result", "ok=$ok via=termux mode=${wanted.mode}")
+        return ok
     }
 
     private suspend fun awaitMode(wanted: EgressMode, rounds: Int, intervalMs: Long): Boolean {
         repeat(rounds) { attempt ->
-            if (attempt % 2 == 0) pokeLane()
+            if (attempt % 2 == 0) {
+                log("lane.awaitMode.poke.start", "mode=${wanted.mode} attempt=${attempt + 1}/$rounds")
+                pokeLane()
+                log("lane.awaitMode.poke.end", "mode=${wanted.mode} attempt=${attempt + 1}/$rounds")
+            }
             delay(intervalMs)
             val st = status()
-            if (st?.ok == true && matchesMode(st, wanted)) return true
+            val matched = st?.ok == true && matchesMode(st, wanted)
+            log(
+                "lane.awaitMode.attempt",
+                "mode=${wanted.mode} attempt=${attempt + 1}/$rounds ok=${st?.ok} " +
+                    "laneMode=${st?.mode ?: "-"} proxy=${st?.customProxy ?: "-"} matched=$matched",
+            )
+            if (matched) return true
         }
         return false
     }
@@ -172,7 +197,8 @@ class LaneManager(
 
     /** Forces the lane to re-read egress_mode.json; the lane loads it per proxy connection. */
     private suspend fun pokeLane() = withContext(Dispatchers.IO) {
-        runCatching {
+        val started = System.currentTimeMillis()
+        val result = runCatching {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress("127.0.0.1", TermuxScripts.LANE_PORT), 500)
                 socket.soTimeout = 250
@@ -184,6 +210,11 @@ class LaneManager(
                 runCatching { socket.getInputStream().read(ByteArray(64)) }
             }
         }
+        log(
+            "lane.poke",
+            "ok=${result.isSuccess} elapsedMs=${System.currentTimeMillis() - started} " +
+                "error=${result.exceptionOrNull()?.javaClass?.simpleName ?: "-"}",
+        )
     }
 
     override fun customMode(): EgressMode? = customModes().firstOrNull()
@@ -193,7 +224,9 @@ class LaneManager(
         .map { it.normalized() }
 
     override suspend fun rotateWarp(oldIp: String?, probe: suspend () -> Egress?): WarpRotateResult {
+        log("warp.rotate.start", "oldIp=${oldIp ?: "-"} consent=${warp.hasConsent()}")
         if (!warp.hasConsent()) {
+            log("warp.rotate.consent", "ok=false")
             return WarpRotateResult(
                 ok = false,
                 message = "VPN consent is required for a fresh WARP identity; allow WARP VPN in Settings > Engine & recovery",
@@ -202,28 +235,48 @@ class LaneManager(
         }
         val previousMode = currentMode()
         val oldIdentity = warp.identity
+        log(
+            "warp.rotate.identity",
+            "previousMode=${previousMode?.mode ?: "-"} oldRegId=${oldIdentity?.regId?.take(8) ?: "-"}",
+        )
+        val keyStart = System.currentTimeMillis()
+        log("warp.keygen.start")
         val keys = try {
             WarpKeyGen.newKeypair()
         } catch (t: Throwable) {
+            log("warp.keygen.error", "error=${t.javaClass.simpleName}:${t.message}")
             return WarpRotateResult(
                 ok = false,
                 message = "could not generate WARP key: ${t.message}",
                 failure = WarpFailure.KEYGEN,
             )
         }
+        log("warp.keygen.end", "elapsedMs=${System.currentTimeMillis() - keyStart}")
+        val regStart = System.currentTimeMillis()
+        log("warp.register.start", "pubHexLen=${keys.pubHex.length}")
         val reg = try {
             CloudflareRegister.register(keys.pubHex, directClient)
         } catch (t: Throwable) {
+            log(
+                "warp.register.error",
+                "elapsedMs=${System.currentTimeMillis() - regStart} " +
+                    "error=${t.javaClass.simpleName}:${t.message}",
+            )
             return WarpRotateResult(
                 ok = false,
                 message = "WARP register failed: ${t.message}",
                 failure = WarpFailure.REGISTER,
             )
         }
+        log(
+            "warp.register.end",
+            "elapsedMs=${System.currentTimeMillis() - regStart} regId=${reg.regId.take(8)}",
+        )
         val identity = WarpIdentityCodec.from(reg, keys.privHex, System.currentTimeMillis())
         val warpMode = EgressMode(mode = EgressMode.MODE_WARP, warpScope = EgressMode.SCOPE_ISOLATED)
 
         suspend fun rollback(restoreTunnel: Boolean) {
+            log("warp.rollback.start", "restoreTunnel=$restoreTunnel oldIdentity=${oldIdentity != null}")
             if (restoreTunnel && oldIdentity != null) {
                 runCatching { warp.bringUp(oldIdentity) }
             } else {
@@ -231,9 +284,13 @@ class LaneManager(
             }
             previousMode?.let { runCatching { applyMode(it) } }
             runCatching { CloudflareRegister.delete(reg.regId, directClient) }
+            log("warp.rollback.end", "restoreTunnel=$restoreTunnel")
         }
 
+        val modeStart = System.currentTimeMillis()
+        log("warp.applyMode.start")
         if (!applyMode(warpMode)) {
+            log("warp.applyMode.end", "ok=false elapsedMs=${System.currentTimeMillis() - modeStart}")
             previousMode?.let { runCatching { applyMode(it) } }
             runCatching { CloudflareRegister.delete(reg.regId, directClient) }
             return WarpRotateResult(
@@ -242,7 +299,12 @@ class LaneManager(
                 failure = WarpFailure.MODE,
             )
         }
-        if (!warp.bringUp(identity)) {
+        log("warp.applyMode.end", "ok=true elapsedMs=${System.currentTimeMillis() - modeStart}")
+        val upStart = System.currentTimeMillis()
+        log("warp.bringUp.start")
+        val up = warp.bringUp(identity)
+        log("warp.bringUp.end", "ok=$up elapsedMs=${System.currentTimeMillis() - upStart}")
+        if (!up) {
             rollback(restoreTunnel = previousMode == null || previousMode.mode == EgressMode.MODE_WARP)
             return WarpRotateResult(
                 ok = false,
@@ -252,8 +314,15 @@ class LaneManager(
         }
         var proved: String? = null
         for (attempt in 0 until 12) {
+            val waitStart = System.currentTimeMillis()
             delay(if (attempt == 0) 900 else 600)
+            log("warp.probe.start", "attempt=${attempt + 1}/12 oldIp=${oldIp ?: "-"}")
             val egress = probe()
+            log(
+                "warp.probe.result",
+                "attempt=${attempt + 1}/12 ip=${egress?.ip ?: "-"} " +
+                    "elapsedMs=${System.currentTimeMillis() - waitStart}",
+            )
             if (egress != null && egress.ip.isNotBlank() && egress.ip != oldIp) {
                 proved = egress.ip
                 break
@@ -262,6 +331,7 @@ class LaneManager(
         if (proved == null) {
             // Roll back so a failed rotation never strands the lane on a dead tunnel.
             rollback(restoreTunnel = previousMode == null || previousMode.mode == EgressMode.MODE_WARP)
+            log("warp.rotate.proof_failed", "oldIp=${oldIp ?: "-"}")
             return WarpRotateResult(
                 ok = false,
                 message = "fresh WARP identity did not prove a new exit",
@@ -271,8 +341,12 @@ class LaneManager(
         warp.saveIdentity(identity.copy(egressIp = proved))
         if (oldIdentity != null && oldIdentity.regId != reg.regId) {
             Log.d(TAG, "retiring old WARP identity ${oldIdentity.regId.take(8)}")
+            val delStart = System.currentTimeMillis()
+            log("warp.retire.start", "oldRegId=${oldIdentity.regId.take(8)}")
             runCatching { CloudflareRegister.delete(oldIdentity.regId, directClient) }
+            log("warp.retire.end", "elapsedMs=${System.currentTimeMillis() - delStart}")
         }
+        log("warp.rotate.success", "ip=$proved regId=${reg.regId.take(8)}")
         return WarpRotateResult(
             ok = true,
             ip = proved,
