@@ -269,7 +269,7 @@ class LaneRotatorTest {
                     .setBody("fl=test\nh=trace.test\nip=104.28.10.1\nwarp=on\ncolo=MNL\n")
                 else -> MockResponse()
                     .setResponseCode(200)
-                    .setBody("fl=test\nh=trace.test\nip=104.28.30.3\nwarp=on\ncolo=MNL\n")
+                    .setBody("fl=test\nh=trace.test\nip=104.29.40.4\nwarp=on\ncolo=MNL\n")
             }
         }
         val base = OkHttpClient.Builder()
@@ -287,7 +287,7 @@ class LaneRotatorTest {
         val elapsed = System.currentTimeMillis() - started
         assertTrue(result.ok, "rotation should fall through after the silent probe: ${result.message}")
         assertEquals("lane:tor", result.proxy)
-        assertEquals("104.28.30.3", result.ip)
+        assertEquals("104.29.40.4", result.ip)
         assertTrue(elapsed < 5_000, "silent warp probe must not block on the base read timeout (took ${elapsed}ms)")
     }
 }
