@@ -240,7 +240,7 @@ class LaneManager(
             "previousMode=${previousMode?.mode ?: "-"} oldRegId=${oldIdentity?.regId?.take(8) ?: "-"}",
         )
         val keyStart = System.currentTimeMillis()
-        log("warp.keygen.start")
+        log("warp.keygen.start", "")
         val keys = try {
             WarpKeyGen.newKeypair()
         } catch (t: Throwable) {
@@ -288,7 +288,7 @@ class LaneManager(
         }
 
         val modeStart = System.currentTimeMillis()
-        log("warp.applyMode.start")
+        log("warp.applyMode.start", "")
         if (!applyMode(warpMode)) {
             log("warp.applyMode.end", "ok=false elapsedMs=${System.currentTimeMillis() - modeStart}")
             previousMode?.let { runCatching { applyMode(it) } }
@@ -301,7 +301,7 @@ class LaneManager(
         }
         log("warp.applyMode.end", "ok=true elapsedMs=${System.currentTimeMillis() - modeStart}")
         val upStart = System.currentTimeMillis()
-        log("warp.bringUp.start")
+        log("warp.bringUp.start", "")
         val up = warp.bringUp(identity)
         log("warp.bringUp.end", "ok=$up elapsedMs=${System.currentTimeMillis() - upStart}")
         if (!up) {
