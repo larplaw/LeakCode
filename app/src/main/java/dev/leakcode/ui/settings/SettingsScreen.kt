@@ -644,6 +644,15 @@ private fun PreferencesPage(
             onChange = { onUiPrefs(uiPrefs.copy(haptics = it)) },
         )
     }
+    GroupLabel("Diagnostics")
+    SettingsGroup {
+        ToggleRow(
+            title = "Diagnostic log",
+            help = "Writes timestamped chat walls, response previews and rotation results to Android/media/dev.leakcode/leakcode-debug.log (also logcat tag LeakCode). Turn off after troubleshooting; previews can contain chat text.",
+            checked = uiPrefs.debugLog,
+            onChange = { onUiPrefs(uiPrefs.copy(debugLog = it)) },
+        )
+    }
 }
 
 @Composable

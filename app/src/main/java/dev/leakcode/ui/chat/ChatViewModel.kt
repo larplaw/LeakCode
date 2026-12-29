@@ -20,6 +20,7 @@ import dev.leakcode.core.agent.InMemoryTurnStore
 import dev.leakcode.core.agent.TurnEvent
 import dev.leakcode.core.agent.TurnRunner
 import dev.leakcode.core.compact.HistoryCompactor
+import dev.leakcode.core.diag.DebugLog
 import dev.leakcode.core.egress.AssetStager
 import dev.leakcode.core.egress.CompanionLane
 import dev.leakcode.core.egress.CustomProxyPool
@@ -122,6 +123,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         val glassEffect: Boolean = true,
         val enterToSend: Boolean = true,
         val fontSize: Int = 14,
+        val debugLog: Boolean = false,
     )
 
     data class SearchHit(
@@ -734,6 +736,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         glassEffect = prefs.getBoolean(KEY_GLASS_EFFECT, !lowRamDevice),
         enterToSend = prefs.getBoolean(KEY_ENTER_TO_SEND, true),
         fontSize = prefs.getInt(KEY_FONT_SIZE, 14).coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE),
+        debugLog = prefs.getBoolean(KEY_DEBUG_LOG, false),
     )
 
     /** Persists UI-only preferences; no provider, network or chat behaviour changes. */
@@ -743,6 +746,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             tabPosition = if (next.tabPosition == TAB_POSITION_BOTTOM) TAB_POSITION_BOTTOM else TAB_POSITION_TOP,
             fontSize = next.fontSize.coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE),
         )
+        val wasDebug = _uiPrefs.value.debugLog
         _uiPrefs.value = clean
         prefs.edit()
             .putString(KEY_UI_LAYOUT, clean.layout)
@@ -755,7 +759,11 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             .putBoolean(KEY_GLASS_EFFECT, clean.glassEffect)
             .putBoolean(KEY_ENTER_TO_SEND, clean.enterToSend)
             .putInt(KEY_FONT_SIZE, clean.fontSize)
+            .putBoolean(KEY_DEBUG_LOG, clean.debugLog)
             .apply()
+        if (clean.debugLog && !wasDebug) {
+            debugLog("debuglog.enabled", "path=${DebugLog.file(app).absolutePath}")
+        }
     }
 
     private fun loadIdList(key: String): List<String> =
@@ -1689,12 +1697,27 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         refreshConnectionStatus()
     }
 
+    private fun debugLog(event: String, detail: String = "") {
+        if (_uiPrefs.value.debugLog) DebugLog.append(app, event, detail)
+    }
+
+    private fun preview(text: String, limit: Int = 240): String {
+        val oneLine = text.replace('\n', ' ').replace('\r', ' ').trim()
+        return if (oneLine.length > limit) oneLine.take(limit) + "..." else oneLine
+    }
+
     /** Manual rotate from the header; also forgets the old spent exits' hold on the UI. */
     fun rotateNow() {
         if (_busy.value) return
+        debugLog("rotate.manual.start", "model=${activeModel ?: _form.value.modelId}")
         withConnBusy("Rotating exit...") {
             _status.value = "Rotating exit..."
             val res = rotator.rotate()
+            debugLog(
+                "rotate.manual.result",
+                "ok=${res.ok} ip=${res.ip ?: "-"} proxy=${res.proxy ?: "-"} tried=${res.tried} " +
+                    "failure=${res.failure} message=${res.message}",
+            )
             _status.value = if (res.ok) {
                 "New exit ${res.ip ?: "?"} (tried ${res.tried})"
             } else {
@@ -1720,6 +1743,11 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         if (resetRecovery) resetRecoveryState()
         if (resetRecovery || lastPrompt == null) lastPrompt = text
         setDraft(sessionId, "")
+        debugLog(
+            "user.send",
+            "model=${activeModel ?: _form.value.modelId} base=${_form.value.baseUrl} " +
+                "chars=${text.length} text=${preview(text)}",
+        )
         append(Kind.USER, text)
         persistCurrent()
         startTurn()
@@ -1802,6 +1830,10 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             RecoveryText.wallSummary(wall)
         }
         recordDecision("auto-resume in ${secs}s (attempt $attemptNumber/$MAX_AUTO_RESUMES): $reason")
+        debugLog(
+            "autoResume.schedule",
+            "attempt=$attemptNumber/$MAX_AUTO_RESUMES delayMs=$delayMs free=$free reason=$reason",
+        )
         autoResumeJob?.cancel()
         autoResumeJob = viewModelScope.launch {
             _status.value = RecoveryText.autoResumeStatus(wall, attemptNumber, MAX_AUTO_RESUMES, secs, free)
@@ -1820,12 +1852,14 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             var rotationHint = ""
             if (effectiveRotationOn()) {
                 _status.value = "Rotating exit for recovery (attempt $attemptNumber/$MAX_AUTO_RESUMES)…"
+                debugLog("rotation.auto.start", "attempt=$attemptNumber/$MAX_AUTO_RESUMES reason=$reason")
                 val outcome = runCatching { rotator.rotate() }
                 val res = outcome.getOrNull()
                 val error = outcome.exceptionOrNull()
                 when {
                     error != null -> {
                         val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+                        debugLog("rotation.auto.result", "ok=false error=$detail")
                         lastRotationFailure = "rotation error: $detail"
                         lastRotationFailureKind = RotateFailure.NO_CLEAN_EXIT
                         rotationHint = rotationActionHint()
@@ -1833,6 +1867,10 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                         recordStrike("auto-resume $lastRotationFailure")
                     }
                     res != null && res.ok && !res.ip.isNullOrBlank() -> {
+                        debugLog(
+                            "rotation.auto.result",
+                            "ok=true ip=${res.ip} proxy=${res.proxy ?: "-"} tried=${res.tried} message=${res.message}",
+                        )
                         lastRotationFailure = null
                         lastRotationFailureKind = null
                         _connection.value = _connection.value.copy(exitIp = res.ip)
@@ -1841,6 +1879,11 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                     }
                     else -> {
                         val message = res?.message?.takeIf { it.isNotBlank() } ?: "no clean exit"
+                        debugLog(
+                            "rotation.auto.result",
+                            "ok=false ip=${res?.ip ?: "-"} proxy=${res?.proxy ?: "-"} tried=${res?.tried ?: 0} " +
+                                "failure=${res?.failure ?: RotateFailure.NONE} message=$message",
+                        )
                         lastRotationFailure = message
                         lastRotationFailureKind = res?.failure?.takeIf { it != RotateFailure.NONE }
                             ?: RotateFailure.NO_CLEAN_EXIT
@@ -1850,6 +1893,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                     }
                 }
             } else {
+                debugLog("rotation.auto.skipped", "reason=rotation_disabled")
                 rotationNote = "Exit rotation is off."
             }
             updateHoldNotice(
@@ -1897,6 +1941,11 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         val history = buildHistory()
         activeAssistantId = assistantId
         activeModel = form.modelId
+        debugLog(
+            "turn.start",
+            "model=${form.modelId} base=${form.baseUrl} messages=${history.size} " +
+                "rotation=${effectiveRotationOn()} keepNotice=$keepNotice",
+        )
         try {
             activeJob = runnerFor(form).send(sessionId, history) { event -> onEvent(event, assistantId) }
         } catch (t: Throwable) {
@@ -2045,6 +2094,13 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 if (_latencyMs.value == null && sendStartedAt > 0L) {
                     _latencyMs.value = (System.currentTimeMillis() - sendStartedAt).toInt().coerceAtLeast(0)
                 }
+                val firstText = _items.value.firstOrNull { it.id == assistantId }?.text.isNullOrEmpty()
+                if (firstText) {
+                    debugLog(
+                        "response.text",
+                        "model=${activeModel ?: "?"} chars=${event.text.length} text=${preview(event.text)}",
+                    )
+                }
                 appendTo(assistantId, event.text)
             }
             is TurnEvent.ThinkingDelta -> appendTo(thinkingIdFor(assistantId), event.text)
@@ -2052,6 +2108,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 val remaining = Classifier.formatRemaining(event.until - System.currentTimeMillis())
                 val label = providerLabel(event.providerId)
                 val free = providerIsFree(event.providerId)
+                debugLog("wall.held", "provider=$label free=$free remaining=$remaining until=${event.until}")
                 recordDecision("hold $label")
                 _status.value = if (free) {
                     "Free usage limit on $label - auto-retry in $remaining (tap stop to cancel)"
@@ -2081,11 +2138,13 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 persistCurrent()
             }
             is TurnEvent.Failover -> {
+                debugLog("turn.failover", "from=${event.from?.let(::providerLabel) ?: "-"} to=${providerLabel(event.to)}")
                 recordStrike("failover -> ${providerLabel(event.to)}")
                 _status.value =
                     "Switched provider: ${event.from?.let(::providerLabel) ?: "?"} to ${providerLabel(event.to)}"
             }
             is TurnEvent.Rotating -> {
+                debugLog("rotation.turn.start", "provider=${providerLabel(event.providerId)}")
                 lockoutStore.record(if (providerIsFree(event.providerId)) "free-limit" else "usage_limit")
                 recordStrike("rotating exit")
                 lastRotationFailure = null
@@ -2093,18 +2152,27 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 _status.value = "Exit metered on ${providerLabel(event.providerId)} - rotating exit…"
             }
             is TurnEvent.Rotated -> {
+                debugLog(
+                    "rotation.turn.result",
+                    "ok=true provider=${providerLabel(event.providerId)} ip=${event.egressIp ?: "-"} message=${event.message}",
+                )
                 lastRotationFailure = null
                 lastRotationFailureKind = null
                 recordRepair("rotated -> ${event.egressIp ?: "?"}")
                 _status.value = "New exit ${event.egressIp ?: "?"} - retrying ${providerLabel(event.providerId)}"
             }
             is TurnEvent.RotateFailed -> {
+                debugLog(
+                    "rotation.turn.result",
+                    "ok=false failure=${event.failure} message=${event.message}",
+                )
                 lastRotationFailure = event.message
                 lastRotationFailureKind = event.failure.takeIf { it != RotateFailure.NONE }
                 recordStrike("rotation failed: ${event.message}")
                 _status.value = "Rotation failed (${event.message}) - falling back"
             }
             is TurnEvent.RouteRestored -> {
+                debugLog("rotation.route_restored", "provider=${providerLabel(event.providerId)}")
                 recordDecision("route restored direct")
                 _status.value = "Proxy exit failed - back on direct connection, retrying ${providerLabel(event.providerId)}"
             }
@@ -2132,6 +2200,12 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 dropEmptyReply(assistantId)
                 collapseThinking()
                 stampReply(assistantId)
+                val reply = _items.value.firstOrNull { it.id == assistantId }?.text.orEmpty()
+                debugLog(
+                    "response.finished",
+                    "provider=${providerLabel(event.providerId)} model=${activeModel ?: "?"} " +
+                        "chars=${reply.length} text=${preview(reply, 500)}",
+                )
                 _busy.value = false
                 activeJob = null
                 activeAssistantId = null
@@ -2166,6 +2240,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 }
             }
             is TurnEvent.Blocked -> {
+                debugLog("turn.blocked", "reason=${event.reason}")
                 flushStreamNow()
                 clearHoldNotice()
                 _status.value = null
@@ -2195,6 +2270,11 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 dropEmptyReply(assistantId)
                 dropThinking()
                 val wall = event.wall
+                debugLog(
+                    "turn.failed",
+                    "summary=${RecoveryText.wallSummary(wall)} status=${(wall as? Wall.Down)?.status ?: 0} " +
+                        "detail=${(wall as? Wall.Down)?.detail.orEmpty()}",
+                )
                 lockoutKeyFor(wall)?.let { lockoutStore.record(it) }
                 val auto = maybeScheduleAutoResume(wall)
                 if (!auto) {
@@ -2380,6 +2460,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         private const val KEY_GLASS_EFFECT = "ui_glass_effect"
         private const val KEY_ENTER_TO_SEND = "ui_enter_to_send"
         private const val KEY_FONT_SIZE = "ui_font_size"
+        private const val KEY_DEBUG_LOG = "ui_debug_log"
         private const val KEY_OPEN_TABS = "tabs_open"
         private const val KEY_PINNED_SESSIONS = "sessions_pinned"
         private const val KEY_RECENT_MODELS = "models_recent"
