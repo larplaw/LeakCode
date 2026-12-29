@@ -39,6 +39,12 @@ class LaneRotator(
     private val log: (String, String) -> Unit = { _, _ -> },
     /** Called if a rotation stays blocked past the watchdog interval. */
     private val onHang: (() -> Unit)? = null,
+    /**
+     * Hard cap for one trace/probe call. Provider calls keep the long base
+     * read timeout, but a dead exit must never hold the rotation mutex for
+     * minutes while it waits for a trace response.
+     */
+    private val probeTimeoutMs: Long = DEFAULT_PROBE_TIMEOUT_MS,
 ) : Rotator {
 
     private val baseClient: OkHttpClient = base
@@ -73,6 +79,18 @@ class LaneRotator(
         .proxySelector(RotatingProxySelector { current.get() })
         .build()
 
+    /**
+     * Trace/probe client on the same route as [client] but with a bounded
+     * call timeout, so an exit that accepts TCP and never forwards cannot
+     * stall rotation for the provider client's 120 s read timeout.
+     */
+    private val probeClient: OkHttpClient = client.newBuilder()
+        .connectTimeout(probeTimeoutMs, TimeUnit.MILLISECONDS)
+        .readTimeout(probeTimeoutMs, TimeUnit.MILLISECONDS)
+        .writeTimeout(probeTimeoutMs, TimeUnit.MILLISECONDS)
+        .callTimeout(probeTimeoutMs, TimeUnit.MILLISECONDS)
+        .build()
+
     override fun clearBurned() = burned.clear()
 
     override fun restoreDirect() = apply(Route.DIRECT)
@@ -90,7 +108,7 @@ class LaneRotator(
         }
     }
 
-    override suspend fun currentEgress(): Egress? = trace(client)
+    override suspend fun currentEgress(): Egress? = trace(probeClient)
 
     override suspend fun rotate(attempts: Int): RotateResult = coroutineScope {
         val mode = attempts.coerceIn(1, 60)
@@ -151,7 +169,7 @@ class LaneRotator(
             log("rotate.warp.start", "oldIp=${oldEgress?.ip ?: "-"}")
             val warp = bridge.rotateWarp(oldEgress?.ip) {
                 evictPools()
-                trace(client)
+                trace(probeClient)
             }
             log(
                 "rotate.warp.result",
@@ -159,7 +177,7 @@ class LaneRotator(
             )
             if (warp.ok && !warp.ip.isNullOrBlank() && warp.ip != oldEgress?.ip) {
                 val ip = warp.ip
-                val egress = trace(client)?.takeIf { it.ip == ip }
+                val egress = trace(probeClient)?.takeIf { it.ip == ip }
                     ?: Egress(ip, true, null, TraceParser.bucketKey(ip), TraceParser.familyKey(ip))
                 apply(Route(RouteKind.PROXY, laneEndpoint, egress))
                 return RotateResult(
@@ -206,7 +224,7 @@ class LaneRotator(
             evictPools()
             delay(350)
             log("rotate.mode.trace", "mode=$label")
-            val egress = trace(client)
+            val egress = trace(probeClient)
             log("rotate.mode.result", "mode=$label ip=${egress?.ip ?: "-"}")
             if (egress == null || egress.ip.isBlank()) {
                 failures += "$label: no exit"
@@ -247,6 +265,7 @@ class LaneRotator(
 
     private fun evictPools() {
         client.connectionPool.evictAll()
+        probeClient.connectionPool.evictAll()
         baseClient.connectionPool.evictAll()
         laneClient.connectionPool.evictAll()
     }
@@ -267,5 +286,6 @@ class LaneRotator(
 
     companion object {
         const val DEFAULT_LANE_PORT = 41988
+        const val DEFAULT_PROBE_TIMEOUT_MS = 5_000L
     }
 }

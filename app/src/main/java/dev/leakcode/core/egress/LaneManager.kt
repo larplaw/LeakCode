@@ -313,9 +313,14 @@ class LaneManager(
             )
         }
         var proved: String? = null
+        val probeDeadline = System.currentTimeMillis() + PROBE_BUDGET_MS
         for (attempt in 0 until 12) {
             val waitStart = System.currentTimeMillis()
             delay(if (attempt == 0) 900 else 600)
+            if (System.currentTimeMillis() >= probeDeadline) {
+                log("warp.probe.budget_exhausted", "attemptsDone=$attempt/12 oldIp=${oldIp ?: "-"}")
+                break
+            }
             log("warp.probe.start", "attempt=${attempt + 1}/12 oldIp=${oldIp ?: "-"}")
             val egress = probe()
             log(
@@ -361,5 +366,8 @@ class LaneManager(
 
     companion object {
         private const val TAG = "LeakCode"
+
+        /** Wall-clock cap for the probe phase; fast failures still get all 12 attempts. */
+        private const val PROBE_BUDGET_MS = 10_000L
     }
 }
