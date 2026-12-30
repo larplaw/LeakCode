@@ -421,6 +421,10 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
             .coerceIn(1024, 65535)
         WebUiRuntime.hub = webUiHub
         rotator.freshWarpEnabled = _unlimited.value.freshWarp
+        debugLog(
+            "vm.init",
+            "debug=${_uiPrefs.value.debugLog} rotation=${effectiveRotationOn()} mode=${selectedMode().mode}",
+        )
         restoreConversation()
         refreshConnectionStatus()
         if (effectiveRotationOn()) {
@@ -1105,15 +1109,25 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         val modeChanged = previous.egressMode != clean.egressMode ||
             previous.customProxy != clean.customProxy ||
             previous.customType != clean.customType
+        debugLog(
+            "settings.setUnlimited",
+            "master=${clean.master} rotate=${clean.rotateOnLimit} mode=${clean.egressMode} modeChanged=$modeChanged",
+        )
         if (!clean.master || !clean.rotateOnLimit) {
             rotator.restoreDirect()
             autoResumeJob?.cancel()
             autoResumeJob = null
         } else {
             viewModelScope.launch {
-                if (laneManager.status()?.ok == true) {
-                    if (modeChanged) laneManager.applyMode(selectedMode())
-                    rotator.activateLane()
+                val laneOk = laneManager.status()?.ok == true
+                debugLog("settings.lane.sync", "laneOk=$laneOk modeChanged=$modeChanged")
+                if (laneOk) {
+                    if (modeChanged) {
+                        val applied = laneManager.applyMode(selectedMode())
+                        debugLog("settings.lane.apply", "ok=$applied mode=${selectedMode().mode}")
+                    }
+                    val egress = rotator.activateLane()
+                    debugLog("settings.lane.activate", "ip=${egress?.ip ?: "-"}")
                 }
             }
         }
@@ -1389,6 +1403,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Starts the lane (companion first, Termux fallback), applies the mode and activates the route. */
     fun startLane() {
+        debugLog("engine.startLane.begin", "companion=${CompanionLane.available(app)}")
         withConnBusy("Starting lane engine...") {
             val companion = CompanionLane.available(app)
             if (!companion) {
@@ -1396,6 +1411,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
                 if (!TermuxRelay.permissionGranted(app)) return@withConnBusy "Grant Termux RUN_COMMAND permission first."
             }
             val started = laneManager.ensureLane()
+            debugLog("engine.startLane.ensureLane", "ok=${started.ok} failure=${started.failure} message=${started.message}")
             if (!started.ok) {
                 started.message.ifBlank {
                     "Lane did not start. ${if (companion) "Retry, or open Termux once." else "Open Termux once, run the copied enable command if needed, then retry."}"
@@ -1419,13 +1435,18 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
      * deferred until the first wall or a manual rotate so onboarding stays fast.
      */
     fun startEngineSetup() {
-        if (_connection.value.busy) return
+        if (_connection.value.busy) {
+            debugLog("engine.setup.skip", "reason=busy")
+            return
+        }
+        debugLog("engine.setup.begin", "laneOk=${_connection.value.laneOk} rotation=${effectiveRotationOn()}")
         viewModelScope.launch {
             _connection.value = _connection.value.copy(busy = true, message = "Starting the engine...")
             val outcome = runCatching { startEngineInternal() }
             val message = outcome.getOrElse {
                 "Engine start failed: ${it.message ?: it.javaClass.simpleName}"
             }
+            debugLog("engine.setup.end", "message=${preview(message, 200)}")
             _connection.value = _connection.value.copy(busy = false, message = message)
             refreshConnectionStatus()
         }
@@ -1448,13 +1469,16 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         _connection.value = _connection.value.copy(message = "Starting the lane engine...")
         val started = laneManager.ensureLane()
+        debugLog("engine.ensureLane.result", "ok=${started.ok} failure=${started.failure} message=${started.message}")
         if (!started.ok) {
             return started.message.ifBlank {
                 "Lane did not answer. ${if (companion) "Retry the engine start." else "Paste the one-line command in Termux, then come back and retry."}"
             }
         }
         _connection.value = _connection.value.copy(message = "Applying ${mode.mode} lane mode...")
-        if (!laneManager.applyMode(mode)) return "Could not apply ${mode.mode} lane mode."
+        val applied = laneManager.applyMode(mode)
+        debugLog("engine.applyMode.result", "ok=$applied mode=${mode.mode}")
+        if (!applied) return "Could not apply ${mode.mode} lane mode."
         if (!effectiveRotationOn()) {
             return "Lane running on 127.0.0.1:${TermuxScripts.LANE_PORT}. Rotation is off."
         }
@@ -1973,6 +1997,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Stops the active generation, keeping any partial text already streamed. */
     fun stop() {
         if (!_busy.value) return
+        debugLog("turn.stop", "session=${sessionId.take(8)}")
         resetRecoveryState()
         val assistantId = activeAssistantId
         interruptActiveTurn()
@@ -2075,6 +2100,7 @@ class ChatViewModel(private val app: Application) : AndroidViewModel(app) {
         resetRecoveryState()
         val assistantId = activeAssistantId
         val wasActive = _busy.value || activeJob != null || activeAssistantId != null
+        debugLog("turn.interrupt", "wasActive=$wasActive busy=${_busy.value}")
         activeAssistantId = null
         activeJob?.cancel()
         activeJob = null

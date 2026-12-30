@@ -47,14 +47,34 @@ class LaneManager(
     }
 
     override suspend fun ensureLane(): LaneStartResult {
-        if (status()?.ok == true) return LaneStartResult.RUNNING
+        val started = System.currentTimeMillis()
+        log("lane.ensure.start", "port=${TermuxScripts.LANE_PORT}")
+        if (status()?.ok == true) {
+            log("lane.ensure.result", "ok=true via=already_running elapsedMs=${System.currentTimeMillis() - started}")
+            return LaneStartResult.RUNNING
+        }
+        log("lane.ensure.status", "ok=false elapsedMs=${System.currentTimeMillis() - started}")
         // Prefer the companion lane: it runs under its own UID, so the WARP
         // tunnel can include it without relying on Termux.
-        if (CompanionLane.available(appContext) &&
-            CompanionLane.start(appContext, TermuxScripts.LANE_PORT) &&
-            awaitLane(20, 250)
-        ) {
-            return LaneStartResult.RUNNING
+        if (!CompanionLane.available(appContext)) {
+            log("lane.ensure.companion", "available=false installed=${CompanionLane.installed(appContext)}")
+        } else {
+            val launchStart = System.currentTimeMillis()
+            log("lane.ensure.companion.start", "port=${TermuxScripts.LANE_PORT}")
+            val launched = CompanionLane.start(appContext, TermuxScripts.LANE_PORT)
+            log("lane.ensure.companion.launched", "ok=$launched elapsedMs=${System.currentTimeMillis() - launchStart}")
+            if (launched) {
+                val awaitStart = System.currentTimeMillis()
+                val up = awaitLane(20, 250)
+                log("lane.ensure.companion.await", "ok=$up elapsedMs=${System.currentTimeMillis() - awaitStart}")
+                if (up) {
+                    log(
+                        "lane.ensure.result",
+                        "ok=true via=companion elapsedMs=${System.currentTimeMillis() - started}",
+                    )
+                    return LaneStartResult.RUNNING
+                }
+            }
         }
         if (!TermuxRelay.installed(appContext)) {
             val message = if (CompanionLane.installed(appContext)) {
@@ -64,39 +84,61 @@ class LaneManager(
                 "lane is not reachable: install the Lane companion or Termux, " +
                     "then start the lane in Settings > Engine & recovery."
             }
+            log("lane.ensure.result", "ok=false reason=termux_not_installed elapsedMs=${System.currentTimeMillis() - started}")
             return LaneStartResult.failed(LaneStartFailure.TERMUX_NOT_INSTALLED, message)
         }
         if (!TermuxRelay.permissionGranted(appContext)) {
+            log("lane.ensure.result", "ok=false reason=termux_permission elapsedMs=${System.currentTimeMillis() - started}")
             return LaneStartResult.failed(
                 LaneStartFailure.TERMUX_PERMISSION,
                 "lane is not reachable: allow Termux to run commands in Settings > Engine & recovery, then retry.",
             )
         }
+        log("lane.ensure.termux", "installed=true permission=true elapsedMs=${System.currentTimeMillis() - started}")
         val lane = AssetStager.laneBytes(appContext)
-            ?: return LaneStartResult.failed(
+        if (lane == null) {
+            log("lane.ensure.result", "ok=false reason=payload_missing elapsedMs=${System.currentTimeMillis() - started}")
+            return LaneStartResult.failed(
                 LaneStartFailure.PAYLOAD,
                 "lane is not reachable: the lane binary is missing from this build.",
             )
+        }
+        log("lane.ensure.asset", "bytes=${lane.size}")
+        val payloadStart = System.currentTimeMillis()
         val payload = PayloadServer.start(mapOf("zapp_lane" to lane))
-            ?: return LaneStartResult.failed(
+        if (payload == null) {
+            log("lane.ensure.result", "ok=false reason=payload_server elapsedMs=${System.currentTimeMillis() - started}")
+            return LaneStartResult.failed(
                 LaneStartFailure.PAYLOAD,
                 "lane is not reachable: could not serve the lane binary to Termux; retry.",
             )
+        }
+        log("lane.ensure.payload", "port=${payload.port} elapsedMs=${System.currentTimeMillis() - payloadStart}")
         try {
             val script = TermuxScripts.deployScript(
                 payloadPort = payload.port,
                 lanePort = TermuxScripts.LANE_PORT,
                 laneSize = TermuxScripts.LANE_SIZE,
             )
-            if (!TermuxRelay.runScript(appContext, script)) {
+            val runStart = System.currentTimeMillis()
+            log("lane.ensure.runScript.start", "chars=${script.length}")
+            val accepted = TermuxRelay.runScript(appContext, script)
+            log("lane.ensure.runScript.result", "ok=$accepted elapsedMs=${System.currentTimeMillis() - runStart}")
+            if (!accepted) {
+                log("lane.ensure.result", "ok=false reason=run_script_failed elapsedMs=${System.currentTimeMillis() - started}")
                 return LaneStartResult.failed(
                     LaneStartFailure.TERMUX_PERMISSION,
                     "lane is not reachable: Termux did not accept the run command; open Termux once, then retry.",
                 )
             }
-            return if (awaitLane(50, 500)) {
+            val awaitStart = System.currentTimeMillis()
+            val up = awaitLane(50, 500)
+            log("lane.ensure.termux.await", "ok=$up elapsedMs=${System.currentTimeMillis() - awaitStart}")
+            return if (up) {
+                log("lane.ensure.result", "ok=true via=termux elapsedMs=${System.currentTimeMillis() - started}")
                 LaneStartResult.RUNNING
             } else {
+                log("lane.ensure.result", "ok=false reason=start_timeout elapsedMs=${System.currentTimeMillis() - started}")
                 LaneStartResult.failed(
                     LaneStartFailure.START_TIMEOUT,
                     "lane is not reachable: it did not answer on 127.0.0.1:41988 after starting; check Termux and retry.",
@@ -108,9 +150,15 @@ class LaneManager(
     }
 
     private suspend fun awaitLane(rounds: Int, intervalMs: Long): Boolean {
-        repeat(rounds) {
+        repeat(rounds) { round ->
             delay(intervalMs)
-            if (status()?.ok == true) return true
+            val started = System.currentTimeMillis()
+            val st = status()
+            log(
+                "lane.awaitLane.round",
+                "round=${round + 1}/$rounds ok=${st?.ok} elapsedMs=${System.currentTimeMillis() - started}",
+            )
+            if (st?.ok == true) return true
         }
         return false
     }

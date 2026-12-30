@@ -99,12 +99,24 @@ class LaneRotator(
      * Send provider calls through the lane proxy when it answers. Called when
      * unlimited mode is enabled or after the lane is started.
      */
-    suspend fun activateLane(): Egress? = rotateMutex.withLock {
-        withContext(Dispatchers.IO) {
-            evictPools()
-            val egress = traceOn(laneClient) ?: return@withContext null
-            apply(Route(RouteKind.PROXY, laneEndpoint, egress))
-            egress
+    suspend fun activateLane(): Egress? {
+        log("rotate.activate.wait", "")
+        return rotateMutex.withLock {
+            log("rotate.activate.locked", "")
+            withContext(Dispatchers.IO) {
+                evictPools()
+                val started = System.currentTimeMillis()
+                log("rotate.activate.trace.start", "")
+                val egress = traceOn(laneClient)
+                log(
+                    "rotate.activate.trace.result",
+                    "ip=${egress?.ip ?: "-"} elapsedMs=${System.currentTimeMillis() - started}",
+                )
+                if (egress == null) return@withContext null
+                apply(Route(RouteKind.PROXY, laneEndpoint, egress))
+                log("rotate.activate.result", "ok=true ip=${egress.ip}")
+                egress
+            }
         }
     }
 

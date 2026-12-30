@@ -151,7 +151,11 @@ class TurnRunner(
         clearHold: Boolean,
         onEvent: (TurnEvent) -> Unit,
     ): Job {
-        jobs.remove(sessionId)?.cancel()
+        val replaced = jobs.remove(sessionId)
+        if (replaced != null) {
+            debug("turn.replace", "session=${sessionId.take(8)} cancelled=${replaced.isActive}")
+            replaced.cancel()
+        }
         val job = scope.launch { runTurn(sessionId, history, clearHold, onEvent) }
         jobs[sessionId] = job
         return job
@@ -210,9 +214,9 @@ class TurnRunner(
 
                     // R7/R8: proof only when the pool has none, and never mid-stream.
                     if (decision.needsProof) {
-                        debug("proof.start", "provider=${decision.providerId}")
+                        debug("proof.start", "provider=${decision.providerId} route=${routeDetail()}")
                         val proofWall = prove(adapter, config, key)
-                        debug("proof.end", "provider=${decision.providerId} wall=${wallDetail(proofWall)}")
+                        debug("proof.end", "provider=${decision.providerId} wall=${wallDetail(proofWall)} route=${routeDetail()}")
                         if (proofWall != null) {
                             if (proofWall is Wall.Down && recoverDeadProxy(decision.providerId, onEvent)) {
                                 decision = Decision.Proceed(decision.providerId, needsProof = true)
@@ -232,7 +236,7 @@ class TurnRunner(
                         "send.start",
                         "provider=${decision.providerId} messages=${activeHistory.size} " +
                             "rotations=${turn.rotations} failovers=${turn.failovers} " +
-                            "attempts=${turn.attempts}",
+                            "attempts=${turn.attempts} route=${routeDetail()}",
                     )
                     val outcome = sendOnce(adapter, config, key, activeHistory, onEvent)
                     val wall = outcome.wall
@@ -400,11 +404,19 @@ class TurnRunner(
     }
 
     fun cancel(sessionId: String) {
-        jobs.remove(sessionId)?.cancel()
+        val job = jobs.remove(sessionId)
+        debug("turn.cancel", "session=${sessionId.take(8)} active=${job?.isActive}")
+        job?.cancel()
     }
 
     private fun debug(event: String, detail: String) {
         runCatching { onDebug(event, detail) }
+    }
+
+    private fun routeDetail(): String {
+        val route = rotator?.route ?: return "none"
+        val proxy = route.proxy?.let { "${it.host}:${it.port}" } ?: "-"
+        return "${route.kind}:proxy=$proxy:egress=${route.egress?.ip ?: "-"}"
     }
 
     private fun wallDetail(wall: Wall?): String = when (wall) {
